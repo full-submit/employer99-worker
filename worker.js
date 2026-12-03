@@ -1,6 +1,6 @@
 // Employer99 group chat: Cloudflare Worker (KV binding: DB)
 // Secrets: BOT_TOKEN, WEBHOOK_SECRET
-// Variables: ALLOWED_ORIGIN (https://yourusername.github.io), SITE_URL (link to your site), BOT_USERNAME (default Employer99_bot)
+// Variables: ALLOWED_ORIGIN (https://full-submit.github.io), SITE_URL (link to your site), BOT_USERNAME (default Employer99_bot)
 const enc = new TextEncoder();
 const MAX_MSGS = 100, MAX_LEN = 500;
 let cache = null;
@@ -46,7 +46,7 @@ async function getChat(env) {
 
 /* ---------- login: remember who is in the app ---------- */
 async function login(b, env) {
-  const a = await check(b.auth, env);
+  const a = await resolveAuth(b, env);
   if (!a) return { error: "login" };
   const users = await getUsers(env);
   const rec = { id: a.id, name: a.first_name || a.username || "user", username: a.username || "" };
@@ -61,7 +61,7 @@ async function login(b, env) {
 
 /* ---------- read the chat ---------- */
 async function sync(b, env) {
-  const a = await check(b.auth, env);
+  const a = await resolveAuth(b, env);
   if (!a) return { error: "login" };
   const chat = await getChat(env), after = Number(b.after) || 0;
   const out = { msgs: chat.msgs.filter(m => m.id > after), last: chat.n };
@@ -90,7 +90,7 @@ async function addMessage(env, a, text, replyId) {
   await alertUsers(env, msg, users);
   return { msg };
 }
-// Mentioned users (and the author of a message being replied to) get a message from the bot
+
 async function alertUsers(env, msg, users) {
   const targets = new Map();
   for (const m of msg.text.matchAll(/@([A-Za-z0-9_]{3,32})/g)) {
@@ -106,8 +106,9 @@ async function alertUsers(env, msg, users) {
     reply_markup: { inline_keyboard: [[{ text: "Reply in bot", url: "https://t.me/" + bot + "?start=r" + msg.id }].concat(env.SITE_URL ? [{ text: "Open chat", url: env.SITE_URL }] : [])] }
   })));
 }
+
 async function send(b, env) {
-  const a = await check(b.auth, env);
+  const a = await resolveAuth(b, env);
   if (!a) return { error: "login" };
   return addMessage(env, a, b.text, b.replyTo);
 }
@@ -117,12 +118,15 @@ async function webhook(u, env) {
   const m = u.message;
   if (!m || !m.text || m.chat.type !== "private") return { ok: true };
   const text = m.text.trim(), from = { id: m.from.id, first_name: m.from.first_name, username: m.from.username };
-  const say = t => tg(env, "sendMessage", { chat_id: m.chat.id, text: t });
+  const say = (t, extra = {}) => tg(env, "sendMessage", Object.assign({ chat_id: m.chat.id, text: t }, extra));
   const cmd = text.startsWith("/") ? text.split(/\s+/)[0].split("@")[0].toLowerCase() : "";
   if (cmd === "/id") { await say("Your Telegram ID: " + from.id); return { ok: true }; }
   const users = await getUsers(env);
   if (!users.some(x => x.id === from.id)) {
-    await say("Log in on the site first so I can connect your account." + (env.SITE_URL ? "\n" + env.SITE_URL : ""));
+    await say(
+      "Log in on the site first so I can connect your account." + (env.SITE_URL ? "\n" + env.SITE_URL : ""),
+      env.SITE_URL ? { reply_markup: { inline_keyboard: [[{ text: "Open WebApp", web_app: { url: env.SITE_URL } }]] } } : {}
+    );
     return { ok: true };
   }
   if (cmd === "/start") {
@@ -132,7 +136,10 @@ async function webhook(u, env) {
       await env.DB.put("pending:" + from.id, String(rid), { expirationTtl: 600 });
       await say("Replying to " + r.name + ":\n“" + r.text + "”\n\nSend your reply now. /cancel to stop.");
     } else {
-      await say("Hi " + (from.first_name || "") + "! Send me a message and I'll post it in the group chat. Mention people with @username. I'll alert you here when someone mentions you.");
+      await say(
+        "Hi " + (from.first_name || "") + "! Send me a message and I'll post it in the group chat. Mention people with @username. I'll alert you here when someone mentions you.",
+        env.SITE_URL ? { reply_markup: { inline_keyboard: [[{ text: "Open Chat WebApp", web_app: { url: env.SITE_URL } }]] } } : {}
+      );
     }
     return { ok: true };
   }
@@ -145,7 +152,41 @@ async function webhook(u, env) {
   return { ok: true };
 }
 
-// Verifies the Telegram Login data really came from Telegram
+/* ---------- Auth Verification (Telegram WebApp initData + Login Widget) ---------- */
+async function verifyInitData(initData, botToken) {
+  if (!initData || typeof initData !== "string") return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) return null;
+  params.delete("hash");
+  const checkString = [...params.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+
+  const secretKey = await crypto.subtle.sign(
+    "HMAC",
+    await crypto.subtle.importKey("raw", enc.encode("WebAppData"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+    enc.encode(botToken)
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign(
+    "HMAC",
+    await crypto.subtle.importKey("raw", secretKey, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+    enc.encode(checkString)
+  ));
+  const hex = [...sig].map(x => x.toString(16).padStart(2, "0")).join("");
+  if (hex !== hash) return null;
+
+  const authDate = Number(params.get("auth_date") || 0);
+  if (Date.now() / 1000 - authDate > 2592000) return null;
+
+  const rawUser = params.get("user");
+  if (!rawUser) return null;
+  const u = JSON.parse(rawUser);
+  if (!u || !u.id) return null;
+  return { id: u.id, first_name: u.first_name || "", username: u.username || "", auth_date: authDate };
+}
+
 async function check(a, env) {
   if (!a || !a.hash || !a.id) return null;
   const { hash, ...rest } = a;
@@ -157,4 +198,15 @@ async function check(a, env) {
   if (hex !== hash) return null;
   if (Date.now() / 1000 - Number(rest.auth_date) > 2592000) return null;
   return rest;
+}
+
+async function resolveAuth(body, env) {
+  if (body && body.initData) {
+    const verified = await verifyInitData(body.initData, env.BOT_TOKEN);
+    if (verified) return verified;
+  }
+  if (body && body.auth) {
+    return await check(body.auth, env);
+  }
+  return null;
 }
