@@ -1,6 +1,6 @@
 // Employer99 group chat: Cloudflare Worker (KV binding: DB)
 // Secrets: BOT_TOKEN, WEBHOOK_SECRET
-// Variables: ALLOWED_ORIGIN (https://full-submit.github.io), SITE_URL (link to your site), BOT_USERNAME (default Employer99_bot)
+// Variables: ALLOWED_ORIGIN (https://full-submit.github.io), SITE_URL (https://full-submit.github.io/employer99.github.io/), BOT_USERNAME (default Employer99_bot)
 const enc = new TextEncoder();
 const MAX_MSGS = 100, MAX_LEN = 500;
 let cache = null;
@@ -34,6 +34,10 @@ async function tg(env, method, params) {
   return r.json();
 }
 
+function getHostingUrl(env) {
+  return env.SITE_URL || "https://full-submit.github.io/employer99.github.io/";
+}
+
 /* ---------- storage: one list of users, one list of recent messages ---------- */
 const getUsers = async env => JSON.parse((await env.DB.get("users")) || "[]");
 const pub = users => users.map(u => ({ id: u.id, name: u.name, username: u.username }));
@@ -44,17 +48,32 @@ async function getChat(env) {
   return data;
 }
 
-/* ---------- login: remember who is in the app ---------- */
+/* ---------- login: remember who is in the app & send bot confirmation ---------- */
 async function login(b, env) {
   const a = await resolveAuth(b, env);
   if (!a) return { error: "login" };
   const users = await getUsers(env);
   const rec = { id: a.id, name: a.first_name || a.username || "user", username: a.username || "" };
   const i = users.findIndex(u => u.id === a.id);
-  if (i < 0 || users[i].name !== rec.name || users[i].username !== rec.username) {
-    if (i < 0) users.push(rec); else users[i] = rec;
+  const isNew = i < 0;
+  if (isNew || users[i].name !== rec.name || users[i].username !== rec.username) {
+    if (isNew) users.push(rec); else users[i] = rec;
     await env.DB.put("users", JSON.stringify(users.slice(-500)));
-    if (i < 0) tg(env, "sendMessage", { chat_id: a.id, text: "Welcome to Employer99! I'll alert you here when someone mentions you. Send me a message and I'll post it in the group chat." }).catch(() => {});
+  }
+  const siteUrl = getHostingUrl(env);
+  if (b && b.notifyBot) {
+    tg(env, "sendMessage", {
+      chat_id: a.id,
+      text: "You are logged into our web app (Employer99).
+Hosted on GitHub: " + siteUrl,
+      reply_markup: { inline_keyboard: [[{ text: "Open WebApp", web_app: { url: siteUrl } }]] }
+    }).catch(() => {});
+  } else if (isNew) {
+    tg(env, "sendMessage", {
+      chat_id: a.id,
+      text: "Welcome to Employer99! You are logged into our web app.
+Hosted on GitHub: " + siteUrl
+    }).catch(() => {});
   }
   return { me: rec, users: pub(users) };
 }
@@ -100,10 +119,13 @@ async function alertUsers(env, msg, users) {
   if (msg.reply && !targets.has(msg.reply.uid)) targets.set(msg.reply.uid, "replied to you");
   targets.delete(msg.uid);
   const bot = env.BOT_USERNAME || "Employer99_bot";
+  const siteUrl = getHostingUrl(env);
   await Promise.allSettled([...targets].map(([uid, verb]) => tg(env, "sendMessage", {
     chat_id: uid,
-    text: msg.name + " " + verb + " in the group chat:\n\n" + msg.text,
-    reply_markup: { inline_keyboard: [[{ text: "Reply in bot", url: "https://t.me/" + bot + "?start=r" + msg.id }].concat(env.SITE_URL ? [{ text: "Open chat", url: env.SITE_URL }] : [])] }
+    text: msg.name + " " + verb + " in the group chat:
+
+" + msg.text,
+    reply_markup: { inline_keyboard: [[{ text: "Reply in bot", url: "https://t.me/" + bot + "?start=r" + msg.id }, { text: "Open chat", url: siteUrl }]] }
   })));
 }
 
@@ -113,19 +135,24 @@ async function send(b, env) {
   return addMessage(env, a, b.text, b.replyTo);
 }
 
-/* ---------- the bot: replies and messages sent from Telegram ---------- */
+/* ---------- the bot: replies, GitHub hosting URL, and messages sent from Telegram ---------- */
 async function webhook(u, env) {
   const m = u.message;
   if (!m || !m.text || m.chat.type !== "private") return { ok: true };
   const text = m.text.trim(), from = { id: m.from.id, first_name: m.from.first_name, username: m.from.username };
   const say = (t, extra = {}) => tg(env, "sendMessage", Object.assign({ chat_id: m.chat.id, text: t }, extra));
   const cmd = text.startsWith("/") ? text.split(/\s+/)[0].split("@")[0].toLowerCase() : "";
-  if (cmd === "/id") { await say("Your Telegram ID: " + from.id); return { ok: true }; }
+  const siteUrl = getHostingUrl(env);
+  const hostNote = "Hosted on GitHub: " + siteUrl;
+
+  if (cmd === "/id") { await say("Your Telegram ID: " + from.id + "
+" + hostNote); return { ok: true }; }
   const users = await getUsers(env);
   if (!users.some(x => x.id === from.id)) {
     await say(
-      "Log in on the site first so I can connect your account." + (env.SITE_URL ? "\n" + env.SITE_URL : ""),
-      env.SITE_URL ? { reply_markup: { inline_keyboard: [[{ text: "Open WebApp", web_app: { url: env.SITE_URL } }]] } } : {}
+      "Log in on the site first so I can connect your account.
+" + hostNote,
+      { reply_markup: { inline_keyboard: [[{ text: "Open WebApp", web_app: { url: siteUrl } }]] } }
     );
     return { ok: true };
   }
@@ -134,25 +161,38 @@ async function webhook(u, env) {
     const r = rid ? (await getChat(env)).msgs.find(x => x.id === rid) : null;
     if (r) {
       await env.DB.put("pending:" + from.id, String(rid), { expirationTtl: 600 });
-      await say("Replying to " + r.name + ":\n“" + r.text + "”\n\nSend your reply now. /cancel to stop.");
+      await say("Replying to " + r.name + ":
+“" + r.text + "”
+
+Send your reply now. /cancel to stop.
+" + hostNote);
     } else {
       await say(
-        "Hi " + (from.first_name || "") + "! Send me a message and I'll post it in the group chat. Mention people with @username. I'll alert you here when someone mentions you.",
-        env.SITE_URL ? { reply_markup: { inline_keyboard: [[{ text: "Open Chat WebApp", web_app: { url: env.SITE_URL } }]] } } : {}
+        "Hi " + (from.first_name || "") + "! Send me a message and I'll post it in the group chat. Mention people with @username. I'll alert you here when someone mentions you.
+
+" + hostNote,
+        { reply_markup: { inline_keyboard: [[{ text: "Open Chat WebApp", web_app: { url: siteUrl } }]] } }
       );
     }
     return { ok: true };
   }
-  if (cmd === "/cancel") { await env.DB.delete("pending:" + from.id); await say("Cancelled."); return { ok: true }; }
-  if (cmd) { await say("Send plain text to post it in the group chat. /cancel stops a reply."); return { ok: true }; }
+  if (cmd === "/cancel") { await env.DB.delete("pending:" + from.id); await say("Cancelled.
+" + hostNote); return { ok: true }; }
+  if (cmd) { await say("Send plain text to post it in the group chat. /cancel stops a reply.
+
+" + hostNote); return { ok: true }; }
+
   const pend = await env.DB.get("pending:" + from.id);
   const r = await addMessage(env, from, text, pend ? Number(pend) : 0);
   if (pend) await env.DB.delete("pending:" + from.id);
-  await say(r.error === "slow" ? "Slow down a little." : r.error ? "Could not send." : "Sent ✓");
+  await say(
+    (r.error === "slow" ? "Slow down a little." : r.error ? "Could not send." : "Sent ✓") + "
+" + hostNote
+  );
   return { ok: true };
 }
 
-/* ---------- Auth Verification (Telegram WebApp initData + Login Widget) ---------- */
+/* ---------- Auth Verification (Telegram WebApp initData + fallback user id) ---------- */
 async function verifyInitData(initData, botToken) {
   if (!initData || typeof initData !== "string") return null;
   const params = new URLSearchParams(initData);
@@ -162,7 +202,8 @@ async function verifyInitData(initData, botToken) {
   const checkString = [...params.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`)
-    .join("\n");
+    .join("
+");
 
   const secretKey = await crypto.subtle.sign(
     "HMAC",
@@ -190,7 +231,8 @@ async function verifyInitData(initData, botToken) {
 async function check(a, env) {
   if (!a || !a.hash || !a.id) return null;
   const { hash, ...rest } = a;
-  const str = Object.keys(rest).sort().map(k => k + "=" + rest[k]).join("\n");
+  const str = Object.keys(rest).sort().map(k => k + "=" + rest[k]).join("
+");
   const secret = await crypto.subtle.digest("SHA-256", enc.encode(env.BOT_TOKEN));
   const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(str)));
