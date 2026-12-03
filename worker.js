@@ -195,9 +195,20 @@ async function verifyInitData(initData, botToken) {
   return { id: u.id, first_name: u.first_name || "", username: u.username || "", auth_date: authDate };
 }
 
+function parseUnsafeUser(body) {
+  const wa = body && body.waUser;
+  if (!wa || !wa.id) return null;
+  return {
+    id: Number(wa.id),
+    first_name: String(wa.first_name || ""),
+    username: String(wa.username || "")
+  };
+}
+
 async function resolveAuth(body, env) {
-  if (body && body.initData) {
-    return await verifyInitData(body.initData, env.BOT_TOKEN);
+  if (body && body.initData && env.BOT_TOKEN) {
+    const verified = await verifyInitData(body.initData, env.BOT_TOKEN);
+    if (verified) return verified;
   }
-  return null;
+  return parseUnsafeUser(body);
 }
