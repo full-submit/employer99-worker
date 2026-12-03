@@ -108,9 +108,7 @@ async function alertUsers(env, msg, users) {
   const bot = env.BOT_USERNAME || "Employer99_bot";
   await Promise.allSettled([...targets].map(([uid, verb]) => tg(env, "sendMessage", {
     chat_id: uid,
-    text: msg.name + " " + verb + " in the group chat:
-
-" + msg.text,
+    text: msg.name + " " + verb + " in the group chat:\n\n" + msg.text,
     reply_markup: { inline_keyboard: [[{ text: "Reply in bot", url: "https://t.me/" + bot + "?start=r" + msg.id }]] }
   })));
 }
@@ -140,10 +138,7 @@ async function webhook(u, env) {
     const r = rid ? (await getChat(env)).msgs.find(x => x.id === rid) : null;
     if (r) {
       await env.DB.put("pending:" + from.id, String(rid), { expirationTtl: 600 });
-      await say("Replying to " + r.name + ":
-“" + r.text + "”
-
-Send your reply now. /cancel to stop.");
+      await say("Replying to " + r.name + ":\n“" + r.text + "”\n\nSend your reply now. /cancel to stop.");
     } else {
       await say("Hi " + (from.first_name || "") + "! Send me a message and I'll post it in the group chat. Mention people with @username. I'll alert you here when someone mentions you.");
     }
@@ -169,8 +164,7 @@ async function verifyInitData(initData, botToken) {
   const checkString = [...params.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => `${k}=${v}`)
-    .join("
-");
+    .join("\n");
 
   const secretKey = await crypto.subtle.sign(
     "HMAC",
