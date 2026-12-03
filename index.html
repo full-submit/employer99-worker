@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Employer99</title>
+<meta name="description" content="Employer99 group chat.">
+<meta name="theme-color" content="#05070d">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#05070d;--ink:#e6eefc;--muted:#8da2c8;--card:#0c1424;--accent:#2f7bff;--accent-ink:#fff;--line:#1b2a4a}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Georgia,"Times New Roman",serif}
+.wrap{max-width:640px;margin:0 auto;padding:0 20px}
+h2.brand{font-size:clamp(2.2rem,10vw,3.2rem);line-height:1.05;margin:0;letter-spacing:-.02em}
+.sub{margin:8px 0 0;font:600 .95rem system-ui,sans-serif;color:var(--accent);letter-spacing:.12em;text-transform:uppercase}
+header{padding:36px 0 8px}
+.empty{color:var(--muted);margin:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 20px;border-radius:10px;font:600 1rem system-ui,sans-serif;text-decoration:none;border:2px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer}
+.btn.ghost{background:transparent;color:var(--accent)}
+.btn.sm{padding:6px 12px;font-size:.85rem;border-radius:8px}
+.btn:focus-visible,a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+/* full screen overlays (login & greeting) */
+.screen{position:fixed;inset:0;z-index:30;background:var(--bg);padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.hero{margin-bottom:24px}
+.msg0{margin:0 0 18px;color:var(--muted);font-family:system-ui,sans-serif;max-width:380px}
+.login-actions{display:flex;flex-direction:column;align-items:center;gap:14px;width:100%;max-width:360px}
+.divider{font:.8rem system-ui,sans-serif;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.greet-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px 24px;max-width:400px;width:100%}
+.greet-user{margin:0 0 8px;font:700 1.45rem system-ui,sans-serif;color:var(--ink)}
+.greet-sub{margin:0 0 22px;font:.95rem system-ui,sans-serif;color:var(--muted)}
+.arrow-btn{min-width:64px;height:52px;border-radius:999px;font-size:1.35rem;line-height:1}
+/* top bar and tabs */
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;font:.95rem system-ui,sans-serif;color:var(--muted);margin-top:6px}
+.bar b{color:var(--ink)}
+.linkbtn{color:var(--accent);background:none;border:0;font:inherit;cursor:pointer;padding:0}
+.tabs{display:flex;gap:8px;margin:16px 0 4px}
+.tab{flex:1;padding:10px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--muted);font:600 .95rem system-ui,sans-serif;cursor:pointer}
+.tab.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+/* users */
+.user{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.av{width:42px;height:42px;border-radius:50%;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font:700 1.05rem system-ui,sans-serif;color:var(--accent);flex:none}
+.uinfo{flex:1;min-width:0}
+.uinfo b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uinfo small{color:var(--muted);font-family:system-ui,sans-serif}
+/* chat */
+#msgs{padding:8px 0 150px}
+.msg{max-width:86%;margin:10px 0;padding:10px 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);cursor:pointer}
+.msg.mine{margin-left:auto;background:#10234a}
+.msg.hit{border-color:var(--accent)}
+.who{display:block;font:700 .8rem system-ui,sans-serif;color:var(--accent);margin-bottom:2px}
+.quote{font:.85rem system-ui,sans-serif;color:var(--muted);border-left:3px solid var(--accent);padding-left:8px;margin:2px 0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.txt{white-space:pre-wrap;word-wrap:break-word}
+.txt .m{color:var(--accent);font-weight:700}
+.msg small{display:block;margin-top:4px;color:var(--muted);font:.75rem system-ui,sans-serif}
+.acts{display:none;gap:8px;flex-wrap:wrap;margin-top:8px}
+.msg.open .acts{display:flex}
+/* composer */
+#composer{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--bg);border-top:1px solid var(--line);padding:10px 20px calc(10px + env(safe-area-inset-bottom,0px))}
+#composer .in{max-width:640px;margin:0 auto}
+#sugg{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.cwrap{display:flex;gap:8px}
+#msgIn{flex:1;min-width:0;background:#070b14;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:1rem system-ui,sans-serif}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--accent);color:var(--accent-ink);font:600 .95rem system-ui,sans-serif;padding:10px 18px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:40}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<!-- 1. Login (Browser mode: Telegram Login Widget + Open in Telegram Bot button) -->
+<section id="login" class="screen" hidden>
+  <div class="hero"><h2 class="brand">Employer99</h2><p class="sub">Proof of work</p></div>
+  <p class="msg0">Log in here with Telegram, or open the bot directly in Telegram to launch the WebApp.</p>
+  <div class="login-actions">
+    <div id="tgBox"></div>
+    <span class="divider">or</span>
+    <a class="btn ghost" id="openBotBtn" href="https://t.me/Employer99_bot" target="_blank" rel="noopener">Open in Telegram Bot</a>
+  </div>
+</section>
+
+<!-- 1b. Greeting screen with arrow button to enter messages -->
+<section id="greetScreen" class="screen" hidden>
+  <div class="hero"><h2 class="brand">Employer99</h2><p class="sub">Proof of work</p></div>
+  <div class="greet-card">
+    <p class="greet-user" id="greetTitle">Welcome</p>
+    <p class="greet-sub" id="greetStatus">Tap the arrow to view messages.</p>
+    <button class="btn arrow-btn" id="toMessagesArrow" type="button" aria-label="Go to messages">&rarr;</button>
+  </div>
+</section>
+
+<!-- 2. App: users page and main chat screen -->
+<div class="wrap" id="app" hidden>
+  <header>
+    <h2 class="brand">Employer99</h2>
+    <p class="sub">Proof of work</p>
+    <div class="bar">
+      <span>Hi, <b id="who"></b></span>
+      <button class="linkbtn" id="logout">Log out</button>
+    </div>
+    <div class="tabs">
+      <button class="tab" id="tabUsers">Users</button>
+      <button class="tab" id="tabChat">Chat</button>
+    </div>
+  </header>
+
+  <section id="usersView" hidden>
+    <p class="empty" style="margin:8px 0 12px">Tap Mention to message someone in the group. They get an alert from the bot.</p>
+    <button class="btn" id="goChat" style="margin-bottom:8px">Go to chat</button>
+    <div id="users"></div>
+  </section>
+
+  <section id="chatView" hidden>
+    <div id="msgs"></div>
+  </section>
+</div>
+
+<div id="composer" hidden>
+  <div class="in">
+    <div id="sugg"></div>
+    <div class="cwrap">
+      <input id="msgIn" maxlength="500" placeholder="Message the group…" autocomplete="off">
+      <button class="btn" id="sendBtn">Send</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const ls = {
+  get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch(e){} },
+  del(k){ try { localStorage.removeItem(k); } catch(e){} }
+};
+let cfg = {}, user = null, users = [], after = 0, view = "chat", unread = 0, timer = null, ticks = 0, loaded = false, started = false;
+const apiOn = () => cfg.api && cfg.api.indexOf("YOUR") < 0;
+
+function toast(msg){ const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 1600); }
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function formatUsername(u){
+  if (!u) return "friend";
+  return u.username ? "@" + u.username : (u.first_name || "friend");
+}
+function botUrl(){
+  if (cfg.bot) return cfg.bot;
+  if (cfg.botUsername) return "https://t.me/" + cfg.botUsername;
+  return "https://t.me/Employer99_bot";
+}
+
+function apiPost(path, body){
+  const payload = Object.assign({
+    auth: user && user.auth,
+    initData: user && user.initData
+  }, body);
+  return fetch(cfg.api + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })
+  .then(r => r.json())
+  .then(r => {
+    if (r && r.error === "login"){
+      ls.del("e99_user");
+      user = null;
+      mountLogin();
+    }
+    return r;
+  });
+}
+
+/* ---------- Telegram WebApp detection ---------- */
+function getWebApp(){
+  return (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+}
+function getWebAppUser(){
+  const wa = getWebApp();
+  if (!wa || !wa.initData) return null;
+  const u = wa.initDataUnsafe && wa.initDataUnsafe.user;
+  if (!u || !u.id) return null;
+  return {
+    id: u.id,
+    name: u.username ? "@" + u.username : (u.first_name || "friend"),
+    first_name: u.first_name || "",
+    username: u.username || "",
+    initData: wa.initData
+  };
+}
+
+/* ---------- Browser & WebApp login ---------- */
+window.onTelegramAuth = function(u){
+  user = {
+    id: u.id,
+    name: u.username ? "@" + u.username : (u.first_name || "friend"),
+    first_name: u.first_name || "",
+    username: u.username || "",
+    auth: u
+  };
+  ls.set("e99_user", JSON.stringify(user));
+  showGreetScreen(user);
+  start("chat", { showGreetFirst: true });
+};
+
+function mountLogin(){
+  $("greetScreen").hidden = true;
+  $("app").hidden = true;
+  $("composer").hidden = true;
+  $("login").hidden = false;
+  $("openBotBtn").href = botUrl();
+
+  if (!apiOn()){
+    $("tgBox").innerHTML = '<p class="empty">Add your Worker link as "api" in data.json.</p>';
+    return;
+  }
+  if ($("tgBox").querySelector("script")) return;
+  const botName = cfg.botUsername || "Employer99_bot";
+  const s = document.createElement("script");
+  s.async = true;
+  s.src = "https://telegram.org/js/telegram-widget.js?22";
+  s.setAttribute("data-telegram-login", botName);
+  s.setAttribute("data-size", "large");
+  s.setAttribute("data-radius", "10");
+  s.setAttribute("data-request-access", "write");
+  s.setAttribute("data-onauth", "onTelegramAuth(user)");
+  $("tgBox").appendChild(s);
+}
+
+$("logout").onclick = () => {
+  ls.del("e99_user");
+  user = null;
+  started = false;
+  loaded = false;
+  after = 0;
+  $("msgs").innerHTML = "";
+  mountLogin();
+};
+
+/* ---------- greet screen -> messages screen ---------- */
+function showGreetScreen(u){
+  $("login").hidden = true;
+  $("app").hidden = true;
+  $("composer").hidden = true;
+  $("greetTitle").textContent = "Welcome, " + formatUsername(u) + "!";
+  $("greetStatus").textContent = "Tap the arrow to view messages.";
+  $("greetScreen").hidden = false;
+}
+function goToMessagesScreen(){
+  $("greetScreen").hidden = true;
+  $("app").hidden = false;
+  show("chat");
+  poll(true);
+}
+$("toMessagesArrow").onclick = goToMessagesScreen;
+
+/* ---------- enter the app ---------- */
+function start(first, options = {}){
+  if (!apiOn()) return mountLogin();
+  apiPost("/login", {}).then(r => {
+    if (!r || r.error) return;
+    users = r.users || [];
+    $("who").textContent = formatUsername(user);
+    if (!started){
+      started = true;
+      renderUsers();
+      poll(true);
+      if (!timer){
+        timer = setInterval(() => { ticks++; if (!document.hidden) poll(ticks % 8 === 0); }, 4000);
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(true); });
+      }
+    }
+    if (options.showGreetFirst){
+      showGreetScreen(user);
+    } else {
+      $("greetScreen").hidden = true;
+      $("login").hidden = true;
+      $("app").hidden = false;
+      show(first || "chat");
+    }
+  }).catch(() => {
+    toast("Could not connect. Try again.");
+  });
+}
+
+/* ---------- views ---------- */
+function show(v){
+  view = v;
+  $("usersView").hidden = v !== "users"; $("chatView").hidden = v !== "chat"; $("composer").hidden = v !== "chat";
+  $("tabUsers").classList.toggle("on", v === "users"); $("tabChat").classList.toggle("on", v === "chat");
+  if (v === "chat"){ unread = 0; label(); window.scrollTo(0, document.body.scrollHeight); }
+}
+function label(){ $("tabChat").textContent = unread ? "Chat (" + unread + ")" : "Chat"; }
+$("tabUsers").onclick = () => show("users");
+$("tabChat").onclick = () => show("chat");
+$("goChat").onclick = () => show("chat");
+
+/* ---------- users page ---------- */
+function renderUsers(){
+  const box = $("users"); box.innerHTML = "";
+  if (!users.length){ box.innerHTML = '<p class="empty">No one has joined yet.</p>'; return; }
+  users.forEach(u => {
+    const r = el("div", "user");
+    r.appendChild(el("div", "av", (u.name || "?").charAt(0).toUpperCase()));
+    const info = el("div", "uinfo");
+    info.appendChild(el("b", "", u.id === user.id ? u.name + " (you)" : u.name));
+    info.appendChild(el("small", "", u.username ? "@" + u.username : "no username, can't be mentioned"));
+    r.appendChild(info);
+    if (u.username && u.id !== user.id){
+      const b = el("button", "btn sm ghost", "Mention");
+      b.onclick = () => { addMention(u.username); show("chat"); $("msgIn").focus(); };
+      r.appendChild(b);
+    }
+    box.appendChild(r);
+  });
+}
+function addMention(name){
+  const v = $("msgIn").value;
+  $("msgIn").value = (v && !/\s$/.test(v) ? v + " " : v) + "@" + name + " ";
+  suggest();
+}
+
+/* ---------- chat ---------- */
+function mentionsMe(m){
+  return (user.username && new RegExp("@" + user.username + "\b", "i").test(m.text)) || (m.reply && m.reply.uid === user.id && m.uid !== user.id);
+}
+function renderText(node, text){
+  text.split(/(@[A-Za-z0-9_]{3,32})/g).forEach(part => {
+    if (/^@[A-Za-z0-9_]{3,32}$/.test(part)) node.appendChild(el("span", "m", part));
+    else if (part) node.appendChild(document.createTextNode(part));
+  });
+}
+function copyText(t){
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast("Copied"), () => toast("Could not copy"));
+  else toast("Could not copy");
+}
+function msgEl(m){
+  const mine = m.uid === user.id;
+  const d = el("div", "msg" + (mine ? " mine" : "") + (mentionsMe(m) ? " hit" : ""));
+  d.appendChild(el("span", "who", mine ? "You" : m.name));
+  if (m.reply) d.appendChild(el("div", "quote", m.reply.name + ": " + m.reply.text));
+  const t = el("div", "txt"); renderText(t, m.text); d.appendChild(t);
+  d.appendChild(el("small", "", new Date(m.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
+  const acts = el("div", "acts");
+  const rb = el("a", "btn sm", "Reply in bot"); rb.href = "https://t.me/" + (cfg.botUsername || "Employer99_bot") + "?start=r" + m.id; rb.target = "_blank"; rb.rel = "noopener";
+  acts.appendChild(rb);
+  if (m.username && !mine){ const mb = el("button", "btn sm ghost", "Mention"); mb.onclick = () => { addMention(m.username); $("msgIn").focus(); d.classList.remove("open"); }; acts.appendChild(mb); }
+  const cb = el("button", "btn sm ghost", "Copy"); cb.onclick = () => copyText(m.text); acts.appendChild(cb);
+  d.appendChild(acts);
+  d.onclick = e => { if (!e.target.closest(".acts")) d.classList.toggle("open"); };
+  return d;
+}
+function poll(withUsers){
+  if (!user) return;
+  apiPost("/sync", { after, users: !!withUsers }).then(r => {
+    if (!r || r.error) return;
+    if (r.users){ users = r.users; renderUsers(); }
+    const box = $("msgs");
+    if (!loaded){ loaded = true; if (!r.msgs.length) box.innerHTML = '<p class="empty" id="none">No messages yet. Say hello!</p>'; }
+    if (!r.msgs.length) return;
+    const none = $("none"); if (none) none.remove();
+    const near = innerHeight + scrollY >= document.body.scrollHeight - 160;
+    r.msgs.forEach(m => { box.appendChild(msgEl(m)); if (m.id > after) after = m.id; if (view !== "chat" && m.uid !== user.id) unread++; });
+    label();
+    if (view === "chat" && near) window.scrollTo(0, document.body.scrollHeight);
+  }).catch(() => {});
+}
+
+/* ---------- send, with @mention suggestions ---------- */
+function send(){
+  const text = $("msgIn").value.trim();
+  if (!text) return;
+  $("sendBtn").disabled = true;
+  apiPost("/send", { text }).then(r => {
+    $("sendBtn").disabled = false;
+    if (!r || r.error){ toast(r && r.error === "slow" ? "Slow down a little" : "Could not send"); return; }
+    $("msgIn").value = ""; suggest(); poll(false);
+    setTimeout(() => window.scrollTo(0, document.body.scrollHeight), 300);
+  }).catch(() => { $("sendBtn").disabled = false; toast("Could not send"); });
+}
+function suggest(){
+  const box = $("sugg"); box.innerHTML = "";
+  const m = $("msgIn").value.match(/(^|\s)@([A-Za-z0-9_]*)$/);
+  if (!m) return;
+  const q = m[2].toLowerCase();
+  users.filter(u => u.username && u.id !== user.id && u.username.toLowerCase().startsWith(q)).slice(0, 5).forEach(u => {
+    const b = el("button", "btn sm ghost", "@" + u.username);
+    b.onclick = () => { $("msgIn").value = $("msgIn").value.replace(/@[A-Za-z0-9_]*$/, "@" + u.username + " "); suggest(); $("msgIn").focus(); };
+    box.appendChild(b);
+  });
+}
+$("sendBtn").onclick = send;
+$("msgIn").addEventListener("input", suggest);
+$("msgIn").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); send(); } });
+
+/* ---------- boot ---------- */
+fetch("data.json?v=" + Date.now()).then(r => r.json()).then(d => { cfg = d; }).catch(() => {}).finally(() => {
+  const wa = getWebApp();
+  if (wa){
+    try { wa.ready(); wa.expand(); } catch(e){}
+  }
+  const waUser = getWebAppUser();
+  if (waUser && apiOn()){
+    user = waUser;
+    ls.set("e99_user", JSON.stringify(user));
+    showGreetScreen(user);
+    start("chat", { showGreetFirst: true });
+    return;
+  }
+  let u = null;
+  try { u = JSON.parse(ls.get("e99_user")); } catch(e){}
+  if (u && u.id && (u.auth || u.initData) && apiOn()){
+    user = u;
+    showGreetScreen(user);
+    start("chat", { showGreetFirst: true });
+  } else {
+    mountLogin();
+  }
+});
+</script>
+</body>
+</html>
