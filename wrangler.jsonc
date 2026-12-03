@@ -8,6 +8,6 @@
     "BOT_USERNAME": "Employer99_bot"
   },
   "kv_namespaces": [
-    { "binding": "DB", "id": "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
+    { "binding": "DB", "id": "0018f40539484cc2a356b9c68aaf413c" }
   ]
 }
