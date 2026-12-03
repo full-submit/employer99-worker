@@ -132,7 +132,7 @@ async function webhook(u, env) {
   if (cmd === "/id") { await say("Your Telegram ID: " + from.id); return { ok: true }; }
   const users = await getUsers(env);
   if (!users.some(x => x.id === from.id)) {
-    await say("Login to Telegram to use the app.");
+    await say("Login first on the site.");
     return { ok: true };
   }
   if (cmd === "/start") {
