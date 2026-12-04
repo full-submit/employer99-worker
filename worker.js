@@ -1,11 +1,22 @@
-// Employer99: Cloudflare Worker for login, bot-only link promo posts (max 5 posting users),
-// new-member mentions, 8-15 minute post digests, and owner-only engagement analytics (KV binding: DB)
+// Employer99: Cloudflare Worker for login, points-for-boosts economy, anti-spam bot posting,
+// new-member mentions, 8-15 minute post digests, 7-day auto-expiry, and owner analytics (KV binding: DB)
 // Secrets: BOT_TOKEN, WEBHOOK_SECRET
 // Variables: ALLOWED_ORIGIN, BOT_USERNAME (default Employer99_bot), OWNER_TELEGRAM_ID (optional numeric Telegram user ID)
-// wrangler.toml cron example: [triggers] crons = ["*/10 * * * *"] # runs every 10 min (inside the 8–15 min window)
+// wrangler.toml cron example: [triggers] crons = ["*/10 * * * *"]
 const enc = new TextEncoder();
 const MAX_POSTING_USERS = 5;
 const POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 1 week auto-expiry
+const POST_COOLDOWN_MS = 10 * 60 * 1000; // 10-minute anti-spam cooldown per user
+const MIN_DESC_LEN = 15;
+
+const POINTS_WELCOME = 10;
+const POINTS_POST_DAILY = 5;
+const POINTS_CHECKIN_DAILY = 2;
+const BOOST_COSTS = {
+  standard: { cost: 15, durationMs: 24 * 60 * 60 * 1000, label: "Standard Boost (24h)" },
+  spotlight: { cost: 30, durationMs: 48 * 60 * 60 * 1000, label: "Spotlight Boost (48h)" }
+};
+const MAX_ACTIVE_SPOTLIGHTS = 2;
 
 export default {
   async fetch(req, env, ctx) {
@@ -31,6 +42,9 @@ export default {
       if (req.method === "POST" && p === "/posts") {
         return json(await getPostsHandler(await req.json(), env));
       }
+      if (req.method === "POST" && p === "/boost") {
+        return json(await boostPostHandler(await req.json(), env));
+      }
     } catch (e) {
       return json({ error: "server error" }, 500);
     }
@@ -51,7 +65,9 @@ async function tg(env, method, params) {
   return r.json();
 }
 
+const utcDayKey = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 const getUsers = async env => JSON.parse((await env.DB.get("users")) || "[]");
+const getBalances = async env => JSON.parse((await env.DB.get("balances")) || "{}");
 const filterActivePosts = (list, now = Date.now()) =>
   (Array.isArray(list) ? list : []).filter(p => p && (now - Number(p.ts || 0)) < POST_TTL_MS);
 const getPosts = async env => {
@@ -97,6 +113,19 @@ function extractLinks(text) {
   return clean.slice(0, 10);
 }
 
+function getBoostTierRank(post, now = Date.now()) {
+  if (!post || !post.boostType || Number(post.boostUntil || 0) <= now) return 0;
+  return post.boostType === "spotlight" ? 2 : 1;
+}
+
+function decoratePostForClient(post, now = Date.now()) {
+  const active = post.boostType && Number(post.boostUntil || 0) > now;
+  return Object.assign({}, post, {
+    activeBoost: active ? post.boostType : null,
+    boostUntil: active ? Number(post.boostUntil) : 0
+  });
+}
+
 /* ---------- Mention new members to existing users in Telegram ---------- */
 async function announceNewMember(env, newUser, allUsers) {
   const others = allUsers.filter(u => u && u.id && u.id !== newUser.id);
@@ -108,7 +137,7 @@ async function announceNewMember(env, newUser, allUsers) {
   );
 }
 
-/* ---------- 10-minute scheduled alert: "<N> new posts added" + owner-only analytics ---------- */
+/* ---------- 10-minute scheduled alert + 7-day expired post cleanup ---------- */
 async function runTenMinutePostDigest(env) {
   const now = Date.now();
   const rawPosts = JSON.parse((await env.DB.get("posts")) || "[]");
@@ -122,6 +151,7 @@ async function runTenMinutePostDigest(env) {
       await env.DB.put("allowed_post_users", JSON.stringify(prunedAllowed));
     }
   }
+
   const users = await getUsers(env);
   const stats = await getStats(env);
   if (!users.length) return;
@@ -135,7 +165,6 @@ async function runTenMinutePostDigest(env) {
   const label = count + " new " + (count === 1 ? "post" : "posts") + " added";
   const botUsername = env.BOT_USERNAME || "Employer99_bot";
 
-  // Regular users get post link digests only (no analytics)
   const regularUsers = users.filter(u => !isOwner(u.id, env, users));
   await Promise.allSettled(
     regularUsers.map(u => tg(env, "sendMessage", {
@@ -147,7 +176,6 @@ async function runTenMinutePostDigest(env) {
     }))
   );
 
-  // Owner (Employer99) receives the digest + private engagement analytics
   const owners = users.filter(u => isOwner(u.id, env, users));
   const uniqueEngagedUsers = Array.isArray(stats.activeUserIds) ? stats.activeUserIds.length : 0;
   const allowedAuthorsList = await getAllowedPostUsers(env);
@@ -176,7 +204,7 @@ async function runTenMinutePostDigest(env) {
   await env.DB.put("last_alerted_post_id", String(maxId));
 }
 
-/* ---------- User login & registration (no web post creation) ---------- */
+/* ---------- User login, starter bonus (+10 pts), and daily check-in (+2 pts) ---------- */
 async function login(b, env) {
   const a = await resolveAuth(b, env);
   if (!a) return { error: "login" };
@@ -195,25 +223,100 @@ async function login(b, env) {
     await env.DB.put("users", JSON.stringify(users.slice(-500)));
   }
 
+  const balances = await getBalances(env);
+  const uidKey = String(a.id);
+  const today = utcDayKey();
+  let bal = balances[uidKey] || { pts: 0, lastCheckinDay: "", lastPostRewardDay: "" };
+  let earnedNow = 0;
+
+  if (isNew && Number(bal.pts || 0) === 0 && !bal.welcomed) {
+    bal.pts = POINTS_WELCOME;
+    bal.welcomed = true;
+    earnedNow += POINTS_WELCOME;
+  }
+  if (bal.lastCheckinDay !== today) {
+    bal.pts = Number(bal.pts || 0) + POINTS_CHECKIN_DAILY;
+    bal.lastCheckinDay = today;
+    earnedNow += POINTS_CHECKIN_DAILY;
+  }
+  if (earnedNow > 0 || !balances[uidKey]) {
+    balances[uidKey] = bal;
+    await env.DB.put("balances", JSON.stringify(balances));
+  }
+
   if (b && b.loggedInWebApp) {
     tg(env, "sendMessage", {
       chat_id: a.id,
-      text: "You are logged into Employer99. Create your posts right here in the bot (description + link(s))—new post alerts go out every 8–15 minutes."
+      text: "You are logged into Employer99 (Balance: " + bal.pts + " pts). Create your posts right here in the bot—posts auto-delete after 1 week, and alerts go out every 8–15 minutes."
     }).catch(() => {});
   }
 
-  return { ok: true, isNew, me: rec, users: pub(users) };
+  return { ok: true, isNew, me: rec, users: pub(users), balance: bal.pts, earnedNow };
 }
 
-/* ---------- Read-only posts fetch for Mini App ---------- */
+/* ---------- Read-only posts fetch + user point balance for Mini App ---------- */
 async function getPostsHandler(b, env) {
   const a = await resolveAuth(b, env);
   if (!a) return { error: "login" };
-  const posts = await getPosts(env);
-  return { ok: true, posts };
+  const now = Date.now();
+  const posts = (await getPosts(env)).map(p => decoratePostForClient(p, now));
+  const balances = await getBalances(env);
+  const bal = balances[String(a.id)] || { pts: 0 };
+  return { ok: true, posts, balance: Number(bal.pts || 0) };
 }
 
-/* ---------- Telegram bot webhook: new member mention + 5-user post cap + 10-min alerts ---------- */
+/* ---------- Spend points to boost a user's own active post ---------- */
+async function boostPostHandler(b, env) {
+  const a = await resolveAuth(b, env);
+  if (!a) return { error: "login" };
+
+  const tierKey = b && b.tier === "spotlight" ? "spotlight" : "standard";
+  const tier = BOOST_COSTS[tierKey];
+  const postId = Number(b && b.postId);
+  if (!postId) return { error: "invalid_post" };
+
+  const now = Date.now();
+  const posts = await getPosts(env);
+  const idx = posts.findIndex(p => Number(p.id) === postId);
+  if (idx < 0) return { error: "post_not_found" };
+  if (Number(posts[idx].uid) !== Number(a.id)) return { error: "not_owner" };
+
+  if (tierKey === "spotlight") {
+    const activeSpotlights = posts.filter(
+      p => p.id !== postId && p.boostType === "spotlight" && Number(p.boostUntil || 0) > now
+    ).length;
+    if (activeSpotlights >= MAX_ACTIVE_SPOTLIGHTS) {
+      return { error: "spotlight_full", message: "Both Spotlight slots are currently active. Try Standard Boost or wait for a slot to open." };
+    }
+  }
+
+  const balances = await getBalances(env);
+  const uidKey = String(a.id);
+  const bal = balances[uidKey] || { pts: 0, lastCheckinDay: "", lastPostRewardDay: "" };
+  if (Number(bal.pts || 0) < tier.cost) {
+    return { error: "insufficient_points", balance: Number(bal.pts || 0), required: tier.cost };
+  }
+
+  bal.pts = Number(bal.pts || 0) - tier.cost;
+  balances[uidKey] = bal;
+
+  const baseTime = Math.max(now, Number(posts[idx].boostUntil || 0));
+  const maxAllowedExpiry = Number(posts[idx].ts || now) + POST_TTL_MS;
+  posts[idx].boostType = tierKey;
+  posts[idx].boostUntil = Math.min(baseTime + tier.durationMs, maxAllowedExpiry);
+
+  await env.DB.put("balances", JSON.stringify(balances));
+  await env.DB.put("posts", JSON.stringify(posts));
+
+  return {
+    ok: true,
+    balance: bal.pts,
+    post: decoratePostForClient(posts[idx], now),
+    posts: posts.map(p => decoratePostForClient(p, now))
+  };
+}
+
+/* ---------- Telegram bot webhook: anti-spam + points + 5-user post cap ---------- */
 async function webhook(u, env) {
   const m = u.message;
   if (!m || !m.text) return { ok: true };
@@ -227,8 +330,9 @@ async function webhook(u, env) {
   const users = await getUsers(env);
   const existingIdx = users.findIndex(x => x.id === from.id);
   const rec = { id: from.id, name: from.first_name || from.username || "user", username: from.username || "" };
+  const isNewUser = existingIdx < 0;
 
-  if (existingIdx < 0) {
+  if (isNewUser) {
     users.push(rec);
     await env.DB.put("users", JSON.stringify(users.slice(-500)));
     await announceNewMember(env, rec, users);
@@ -237,12 +341,36 @@ async function webhook(u, env) {
     await env.DB.put("users", JSON.stringify(users.slice(-500)));
   }
 
+  const balances = await getBalances(env);
+  const uidKey = String(from.id);
+  const bal = balances[uidKey] || { pts: 0, lastCheckinDay: "", lastPostRewardDay: "" };
+  if (isNewUser && !bal.welcomed) {
+    bal.pts = Number(bal.pts || 0) + POINTS_WELCOME;
+    bal.welcomed = true;
+    balances[uidKey] = bal;
+    await env.DB.put("balances", JSON.stringify(balances));
+  }
+
   const stats = await recordBotEngagement(env, from.id);
   const handle = formatHandle(rec);
   const ownerUser = isOwner(from.id, env, users);
 
   if (cmd === "/id") {
     await say("Your Telegram ID: " + from.id);
+    return { ok: true };
+  }
+
+  if (cmd === "/points") {
+    await say(
+      "Your Employer99 Points: " + Number(bal.pts || 0) + " pts\n\n" +
+      "How to earn:\n" +
+      "• +" + POINTS_WELCOME + " pts: New member welcome\n" +
+      "• +" + POINTS_POST_DAILY + " pts: First valid link post each day\n" +
+      "• +" + POINTS_CHECKIN_DAILY + " pts: Daily Mini App check-in\n\n" +
+      "Boost your posts in the Mini App:\n" +
+      "• Standard Boost (24h): " + BOOST_COSTS.standard.cost + " pts\n" +
+      "• Spotlight Boost (48h, top pin): " + BOOST_COSTS.spotlight.cost + " pts"
+    );
     return { ok: true };
   }
 
@@ -289,19 +417,49 @@ async function webhook(u, env) {
   }
 
   if (cmd === "/start") {
-    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. Posts automatically expire after 1 week, and the app updates every 8–15 minutes.");
+    await say(
+      "Welcome " + handle + "! Balance: " + Number(bal.pts || 0) + " pts.\n" +
+      "Send a description (15+ chars) with your https:// link(s) to publish a post (+" + POINTS_POST_DAILY + " pts/day). Posts auto-expire after 1 week, and the app updates every 8–15 minutes. Use /points anytime."
+    );
     return { ok: true };
   }
 
   if (!text.startsWith("/")) {
+    const now = Date.now();
     const posts = await getPosts(env);
+    const authorId = Number(from.id);
+
+    // Anti-spam check 1: 10-minute cooldown per user
+    const userPosts = posts.filter(p => Number(p.uid) === authorId);
+    const lastUserPostTs = userPosts.reduce((mx, p) => Math.max(mx, Number(p.ts || 0)), 0);
+    if (lastUserPostTs && (now - lastUserPostTs) < POST_COOLDOWN_MS) {
+      const waitMin = Math.ceil((POST_COOLDOWN_MS - (now - lastUserPostTs)) / 60000);
+      await say("Anti-spam cooldown: please wait " + waitMin + " more minute" + (waitMin === 1 ? "" : "s") + " before posting again.");
+      return { ok: true };
+    }
+
+    // Anti-spam check 2: require valid https:// link + minimum 15-character description
+    const links = extractLinks(text).filter(u => /^https:\/\//i.test(u));
+    const description = text.replace(/https?:\/\/[^\s<>()]+/gi, "").replace(/\s{2,}/g, " ").trim();
+    if (!links.length || description.length < MIN_DESC_LEN) {
+      await say("Please include at least one https:// link and a description of at least " + MIN_DESC_LEN + " characters so members know what your link is about.");
+      return { ok: true };
+    }
+
+    // Anti-spam check 3: block duplicate URL by same user within 7 days
+    const existingUrls = new Set(userPosts.flatMap(p => Array.isArray(p.links) ? p.links.map(x => x.toLowerCase()) : []));
+    if (links.some(l => existingUrls.has(l.toLowerCase()))) {
+      await say("You already posted that link within the last 7 days. Wait for it to expire or share a different link.");
+      return { ok: true };
+    }
+
+    // Enforce 5 active posting users cap
     const activeAuthorIds = new Set(posts.map(p => Number(p.uid)).filter(Boolean));
     let allowedList = (await getAllowedPostUsers(env)).map(Number).filter(id => activeAuthorIds.has(id));
     if (!allowedList.length && activeAuthorIds.size) {
       allowedList = [...activeAuthorIds].slice(0, MAX_POSTING_USERS);
     }
     const allowedAuthors = new Set(allowedList.map(Number));
-    const authorId = Number(from.id);
     if (!allowedAuthors.has(authorId)) {
       if (allowedAuthors.size >= MAX_POSTING_USERS) {
         await say("Posting limit reached: only " + MAX_POSTING_USERS + " users can publish posts at a time.");
@@ -311,8 +469,17 @@ async function webhook(u, env) {
       await env.DB.put("allowed_post_users", JSON.stringify([...allowedAuthors]));
     }
 
-    const links = extractLinks(text);
-    const description = text.replace(/https?:\/\/[^\s<>()]+/gi, "").replace(/\s{2,}/g, " ").trim() || text;
+    // Award +5 pts once per UTC day for valid link post
+    const today = utcDayKey(now);
+    let earnedPostPts = 0;
+    if (bal.lastPostRewardDay !== today) {
+      bal.pts = Number(bal.pts || 0) + POINTS_POST_DAILY;
+      bal.lastPostRewardDay = today;
+      earnedPostPts = POINTS_POST_DAILY;
+      balances[uidKey] = bal;
+      await env.DB.put("balances", JSON.stringify(balances));
+    }
+
     const nextId = posts.length ? Math.max(...posts.map(x => Number(x.id) || 0)) + 1 : 1;
     const post = {
       id: nextId,
@@ -321,7 +488,9 @@ async function webhook(u, env) {
       name: from.first_name || from.username || "friend",
       description,
       links,
-      ts: Date.now()
+      ts: now,
+      boostType: null,
+      boostUntil: 0
     };
     posts.push(post);
     await env.DB.put("posts", JSON.stringify(posts.slice(-300)));
@@ -329,10 +498,13 @@ async function webhook(u, env) {
     stats.postsCreated = Number(stats.postsCreated || 0) + 1;
     await env.DB.put("stats", JSON.stringify(stats));
 
+    const ptsNote = earnedPostPts
+      ? " (+" + earnedPostPts + " pts earned! Balance: " + bal.pts + " pts)"
+      : " (Balance: " + bal.pts + " pts)";
+
     await say(
-      links.length
-        ? "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ". Posts auto-delete after 1 week; alerts run every 8–15 minutes."
-        : "Saved your post as " + handle + ". Include https:// links anytime to attach clickable links. Posts auto-delete after 1 week; alerts run every 8–15 minutes."
+      "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ptsNote +
+      ". Open the Mini App to spend points on a Boost. Posts auto-delete after 1 week; alerts run every 8–15 minutes."
     );
   }
 
