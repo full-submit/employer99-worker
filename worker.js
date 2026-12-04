@@ -1,8 +1,10 @@
-// Employer99: Cloudflare Worker for login, bot-only link promo posts, new-member mentions & 2-hour alerts (KV binding: DB)
+// Employer99: Cloudflare Worker for login, bot-only link promo posts (max 5 posting users),
+// new-member mentions, 10-minute post digests, and owner-only engagement analytics (KV binding: DB)
 // Secrets: BOT_TOKEN, WEBHOOK_SECRET
-// Variables: ALLOWED_ORIGIN, BOT_USERNAME (default Employer99_bot)
-// wrangler.toml cron example: [triggers] crons = ["0 */2 * * *"]
+// Variables: ALLOWED_ORIGIN, BOT_USERNAME (default Employer99_bot), OWNER_TELEGRAM_ID (optional numeric Telegram user ID)
+// wrangler.toml cron example: [triggers] crons = ["*/10 * * * *"]
 const enc = new TextEncoder();
+const MAX_POSTING_USERS = 5;
 
 export default {
   async fetch(req, env, ctx) {
@@ -35,7 +37,7 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runTwoHourPostDigest(env));
+    ctx.waitUntil(runTenMinutePostDigest(env));
   }
 };
 
@@ -50,7 +52,28 @@ async function tg(env, method, params) {
 
 const getUsers = async env => JSON.parse((await env.DB.get("users")) || "[]");
 const getPosts = async env => JSON.parse((await env.DB.get("posts")) || "[]");
+const getAllowedPostUsers = async env => JSON.parse((await env.DB.get("allowed_post_users")) || "[]");
+const getStats = async env => JSON.parse((await env.DB.get("stats")) || '{"botInteractions":0,"linkClicks":0,"postsCreated":0,"activeUserIds":[]}');
 const pub = users => users.map(u => ({ id: u.id, name: u.name, username: u.username }));
+
+function isOwner(userId, env, users) {
+  const numericId = Number(userId);
+  if (env.OWNER_TELEGRAM_ID && String(numericId) === String(env.OWNER_TELEGRAM_ID).trim()) {
+    return true;
+  }
+  const ownerByUsername = users.find(u => u && String(u.username || "").toLowerCase() === "employer99");
+  return !!(ownerByUsername && Number(ownerByUsername.id) === numericId);
+}
+
+async function recordBotEngagement(env, userId) {
+  const stats = await getStats(env);
+  stats.botInteractions = Number(stats.botInteractions || 0) + 1;
+  const set = new Set((stats.activeUserIds || []).map(Number));
+  if (userId) set.add(Number(userId));
+  stats.activeUserIds = [...set].slice(-1000);
+  await env.DB.put("stats", JSON.stringify(stats));
+  return stats;
+}
 
 function formatHandle(u) {
   if (!u) return "member";
@@ -79,10 +102,11 @@ async function announceNewMember(env, newUser, allUsers) {
   );
 }
 
-/* ---------- 2-hour scheduled alert: "<N> new posts added" ---------- */
-async function runTwoHourPostDigest(env) {
+/* ---------- 10-minute scheduled alert: "<N> new posts added" + owner-only analytics ---------- */
+async function runTenMinutePostDigest(env) {
   const posts = await getPosts(env);
   const users = await getUsers(env);
+  const stats = await getStats(env);
   if (!users.length) return;
 
   const lastAlertedPostId = Number((await env.DB.get("last_alerted_post_id")) || "0");
@@ -94,10 +118,45 @@ async function runTwoHourPostDigest(env) {
   const label = count + " new " + (count === 1 ? "post" : "posts") + " added";
   const botUsername = env.BOT_USERNAME || "Employer99_bot";
 
+  // Regular users get post link digests only (no analytics)
+  const regularUsers = users.filter(u => !isOwner(u.id, env, users));
   await Promise.allSettled(
-    users.map(u => tg(env, "sendMessage", {
+    regularUsers.map(u => tg(env, "sendMessage", {
       chat_id: u.id,
-      text: label + " in the last 2 hours. Open the bot or app to check them out.",
+      text: label + " in the last 10 minutes. Open the bot or app to view the post links.",
+      reply_markup: {
+        inline_keyboard: [[{ text: "Open Bot", url: "https://t.me/" + botUsername }]]
+      }
+    }))
+  );
+
+  // Owner (Employer99) receives the digest + private engagement analytics
+  const owners = users.filter(u => isOwner(u.id, env, users));
+  const uniqueEngagedUsers = Array.isArray(stats.activeUserIds) ? stats.activeUserIds.length : 0;
+  const allowedAuthorsList = await getAllowedPostUsers(env);
+  const postingAuthors = allowedAuthorsList.length || new Set(posts.map(p => Number(p.uid))).size;
+  const totalLinks = posts.reduce((acc, p) => acc + (Array.isArray(p.links) ? p.links.length : 0), 0);
+
+  const ownerReport =
+    label + " in the last 10 minutes.
+
+" +
+    "[Employer99 Engagement Analysis]
+" +
+    "• Engaged bot users: " + uniqueEngagedUsers + "
+" +
+    "• Registered users: " + users.length + "
+" +
+    "• Active posting users: " + postingAuthors + " / " + MAX_POSTING_USERS + "
+" +
+    "• Total posts: " + posts.length + " (" + totalLinks + " links)
+" +
+    "• Bot interactions: " + Number(stats.botInteractions || 0);
+
+  await Promise.allSettled(
+    owners.map(o => tg(env, "sendMessage", {
+      chat_id: o.id,
+      text: ownerReport,
       reply_markup: {
         inline_keyboard: [[{ text: "Open Bot", url: "https://t.me/" + botUsername }]]
       }
@@ -129,7 +188,7 @@ async function login(b, env) {
   if (b && b.loggedInWebApp) {
     tg(env, "sendMessage", {
       chat_id: a.id,
-      text: "You are logged into Employer99. Create your posts right here in the bot (description + link(s))—posts cannot be created on the web app, and new post digests go out every 2 hours."
+      text: "You are logged into Employer99. Create your posts right here in the bot (description + link(s))—new post alerts go out every 10 minutes."
     }).catch(() => {});
   }
 
@@ -144,7 +203,7 @@ async function getPostsHandler(b, env) {
   return { ok: true, posts };
 }
 
-/* ---------- Telegram bot webhook: new member registration/mention + bot-only post creation ---------- */
+/* ---------- Telegram bot webhook: new member mention + 5-user post cap + 10-min alerts ---------- */
 async function webhook(u, env) {
   const m = u.message;
   if (!m || !m.text) return { ok: true };
@@ -154,11 +213,6 @@ async function webhook(u, env) {
   const from = { id: m.from.id, first_name: m.from.first_name, username: m.from.username };
   const say = (t, extra = {}) => tg(env, "sendMessage", Object.assign({ chat_id: m.chat.id, text: t }, extra));
   const cmd = text.startsWith("/") ? text.split(/\s+/)[0].split("@")[0].toLowerCase() : "";
-
-  if (cmd === "/id") {
-    await say("Your Telegram ID: " + from.id);
-    return { ok: true };
-  }
 
   const users = await getUsers(env);
   const existingIdx = users.findIndex(x => x.id === from.id);
@@ -173,17 +227,81 @@ async function webhook(u, env) {
     await env.DB.put("users", JSON.stringify(users.slice(-500)));
   }
 
+  const stats = await recordBotEngagement(env, from.id);
   const handle = formatHandle(rec);
+  const ownerUser = isOwner(from.id, env, users);
+
+  if (cmd === "/id") {
+    await say("Your Telegram ID: " + from.id);
+    return { ok: true };
+  }
+
+  if (cmd === "/stats") {
+    if (!ownerUser) {
+      await say("Only Employer99 can view engagement analytics.");
+      return { ok: true };
+    }
+    const posts = await getPosts(env);
+    const allowedList = await getAllowedPostUsers(env);
+    const uniqueEngagedUsers = Array.isArray(stats.activeUserIds) ? stats.activeUserIds.length : 0;
+    const postingAuthors = allowedList.length || new Set(posts.map(p => Number(p.uid))).size;
+    await say(
+      "[Employer99 Engagement Analysis]\n" +
+      "• Engaged bot users: " + uniqueEngagedUsers + "\n" +
+      "• Registered users: " + users.length + "\n" +
+      "• Active posting users: " + postingAuthors + " / " + MAX_POSTING_USERS + "\n" +
+      "• Total posts: " + posts.length + "\n" +
+      "• Bot interactions: " + Number(stats.botInteractions || 0)
+    );
+    return { ok: true };
+  }
+
+  if (cmd === "/clearcap") {
+    if (!ownerUser) {
+      await say("Only Employer99 can clear the posting user cap.");
+      return { ok: true };
+    }
+    await env.DB.put("allowed_post_users", "[]");
+    await say("Cleared the 5-user posting cap. Up to " + MAX_POSTING_USERS + " users can now claim posting slots.");
+    return { ok: true };
+  }
+
+  if (cmd === "/resetposts") {
+    if (!ownerUser) {
+      await say("Only Employer99 can reset posts.");
+      return { ok: true };
+    }
+    await env.DB.put("posts", "[]");
+    await env.DB.put("allowed_post_users", "[]");
+    await env.DB.put("last_alerted_post_id", "0");
+    await say("Reset all posts, cleared the 5-user posting cap, and reset the 10-minute alert tracker.");
+    return { ok: true };
+  }
 
   if (cmd === "/start") {
-    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. New post summaries are sent every 2 hours.");
+    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. New post summaries are sent every 10 minutes.");
     return { ok: true };
   }
 
   if (!text.startsWith("/")) {
+    const posts = await getPosts(env);
+    let allowedList = await getAllowedPostUsers(env);
+    if (!allowedList.length && posts.length) {
+      allowedList = [...new Set(posts.map(p => Number(p.uid)).filter(Boolean))].slice(0, MAX_POSTING_USERS);
+    }
+    const allowedAuthors = new Set(allowedList.map(Number));
+    const authorId = Number(from.id);
+    if (!allowedAuthors.has(authorId)) {
+      if (allowedAuthors.size >= MAX_POSTING_USERS) {
+        await say("Posting limit reached: only " + MAX_POSTING_USERS + " users can publish posts at a time.");
+        return { ok: true };
+      }
+      allowedAuthors.add(authorId);
+      await env.DB.put("allowed_post_users", JSON.stringify([...allowedAuthors]));
+    }
+
     const links = extractLinks(text);
     const description = text.replace(/https?:\/\/[^\s<>()]+/gi, "").replace(/\s{2,}/g, " ").trim() || text;
-    const posts = await getPosts(env);
     const nextId = posts.length ? Math.max(...posts.map(x => Number(x.id) || 0)) + 1 : 1;
     const post = {
       id: nextId,
@@ -197,10 +315,13 @@ async function webhook(u, env) {
     posts.push(post);
     await env.DB.put("posts", JSON.stringify(posts.slice(-300)));
 
+    stats.postsCreated = Number(stats.postsCreated || 0) + 1;
+    await env.DB.put("stats", JSON.stringify(stats));
+
     await say(
       links.length
-        ? "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ". New post alerts run every 2 hours."
-        : "Saved your post as " + handle + ". Include https:// links anytime to attach clickable links. New post alerts run every 2 hours."
+        ? "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ". New post alerts run every 10 minutes."
+        : "Saved your post as " + handle + ". Include https:// links anytime to attach clickable links. New post alerts run every 10 minutes."
     );
   }
 
