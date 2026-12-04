@@ -1,8 +1,8 @@
 // Employer99: Cloudflare Worker for login, bot-only link promo posts (max 5 posting users),
-// new-member mentions, 10-minute post digests, and owner-only engagement analytics (KV binding: DB)
+// new-member mentions, 8-15 minute post digests, and owner-only engagement analytics (KV binding: DB)
 // Secrets: BOT_TOKEN, WEBHOOK_SECRET
 // Variables: ALLOWED_ORIGIN, BOT_USERNAME (default Employer99_bot), OWNER_TELEGRAM_ID (optional numeric Telegram user ID)
-// wrangler.toml cron example: [triggers] crons = ["*/10 * * * *"]
+// wrangler.toml cron example: [triggers] crons = ["*/10 * * * *"] # runs every 10 min (inside the 8–15 min window)
 const enc = new TextEncoder();
 const MAX_POSTING_USERS = 5;
 
@@ -123,7 +123,7 @@ async function runTenMinutePostDigest(env) {
   await Promise.allSettled(
     regularUsers.map(u => tg(env, "sendMessage", {
       chat_id: u.id,
-      text: label + " in the last 10 minutes. Open the bot or app to view the post links.",
+      text: label + " every 8–15 minutes. Open the bot or app to view the post links.",
       reply_markup: {
         inline_keyboard: [[{ text: "Open Bot", url: "https://t.me/" + botUsername }]]
       }
@@ -138,7 +138,7 @@ async function runTenMinutePostDigest(env) {
   const totalLinks = posts.reduce((acc, p) => acc + (Array.isArray(p.links) ? p.links.length : 0), 0);
 
   const ownerReport =
-    label + " in the last 10 minutes.
+    label + " every 8–15 minutes.
 
 " +
     "[Employer99 Engagement Analysis]
@@ -188,7 +188,7 @@ async function login(b, env) {
   if (b && b.loggedInWebApp) {
     tg(env, "sendMessage", {
       chat_id: a.id,
-      text: "You are logged into Employer99. Create your posts right here in the bot (description + link(s))—new post alerts go out every 10 minutes."
+      text: "You are logged into Employer99. Create your posts right here in the bot (description + link(s))—new post alerts go out every 8–15 minutes."
     }).catch(() => {});
   }
 
@@ -274,12 +274,12 @@ async function webhook(u, env) {
     await env.DB.put("posts", "[]");
     await env.DB.put("allowed_post_users", "[]");
     await env.DB.put("last_alerted_post_id", "0");
-    await say("Reset all posts, cleared the 5-user posting cap, and reset the 10-minute alert tracker.");
+    await say("Reset all posts, cleared the 5-user posting cap, and reset the 8–15 minute alert tracker.");
     return { ok: true };
   }
 
   if (cmd === "/start") {
-    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. New post summaries are sent every 10 minutes.");
+    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. New post summaries are sent every 8–15 minutes.");
     return { ok: true };
   }
 
@@ -320,8 +320,8 @@ async function webhook(u, env) {
 
     await say(
       links.length
-        ? "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ". New post alerts run every 10 minutes."
-        : "Saved your post as " + handle + ". Include https:// links anytime to attach clickable links. New post alerts run every 10 minutes."
+        ? "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ". New post alerts run every 8–15 minutes."
+        : "Saved your post as " + handle + ". Include https:// links anytime to attach clickable links. New post alerts run every 8–15 minutes."
     );
   }
 
