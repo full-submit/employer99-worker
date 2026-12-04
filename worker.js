@@ -279,7 +279,7 @@ async function webhook(u, env) {
   }
 
   if (cmd === "/start") {
-    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. New post summaries are sent every 8–15 minutes.");
+    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. The app updates every 8–15 minutes.");
     return { ok: true };
   }
 
