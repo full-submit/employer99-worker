@@ -5,6 +5,7 @@
 // wrangler.toml cron example: [triggers] crons = ["*/10 * * * *"] # runs every 10 min (inside the 8–15 min window)
 const enc = new TextEncoder();
 const MAX_POSTING_USERS = 5;
+const POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 1 week auto-expiry
 
 export default {
   async fetch(req, env, ctx) {
@@ -51,7 +52,12 @@ async function tg(env, method, params) {
 }
 
 const getUsers = async env => JSON.parse((await env.DB.get("users")) || "[]");
-const getPosts = async env => JSON.parse((await env.DB.get("posts")) || "[]");
+const filterActivePosts = (list, now = Date.now()) =>
+  (Array.isArray(list) ? list : []).filter(p => p && (now - Number(p.ts || 0)) < POST_TTL_MS);
+const getPosts = async env => {
+  const raw = JSON.parse((await env.DB.get("posts")) || "[]");
+  return filterActivePosts(raw);
+};
 const getAllowedPostUsers = async env => JSON.parse((await env.DB.get("allowed_post_users")) || "[]");
 const getStats = async env => JSON.parse((await env.DB.get("stats")) || '{"botInteractions":0,"linkClicks":0,"postsCreated":0,"activeUserIds":[]}');
 const pub = users => users.map(u => ({ id: u.id, name: u.name, username: u.username }));
@@ -104,7 +110,18 @@ async function announceNewMember(env, newUser, allUsers) {
 
 /* ---------- 10-minute scheduled alert: "<N> new posts added" + owner-only analytics ---------- */
 async function runTenMinutePostDigest(env) {
-  const posts = await getPosts(env);
+  const now = Date.now();
+  const rawPosts = JSON.parse((await env.DB.get("posts")) || "[]");
+  const posts = filterActivePosts(rawPosts, now);
+  if (posts.length !== rawPosts.length) {
+    await env.DB.put("posts", JSON.stringify(posts));
+    const activeAuthorIds = new Set(posts.map(p => Number(p.uid)).filter(Boolean));
+    const allowedList = await getAllowedPostUsers(env);
+    const prunedAllowed = allowedList.map(Number).filter(id => activeAuthorIds.has(id));
+    if (prunedAllowed.length !== allowedList.length) {
+      await env.DB.put("allowed_post_users", JSON.stringify(prunedAllowed));
+    }
+  }
   const users = await getUsers(env);
   const stats = await getStats(env);
   if (!users.length) return;
@@ -272,15 +289,16 @@ async function webhook(u, env) {
   }
 
   if (cmd === "/start") {
-    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. The app updates every 8–15 minutes.");
+    await say("Welcome " + handle + "! Send a message here in the bot with your description and link(s) to create a post. Posts automatically expire after 1 week, and the app updates every 8–15 minutes.");
     return { ok: true };
   }
 
   if (!text.startsWith("/")) {
     const posts = await getPosts(env);
-    let allowedList = await getAllowedPostUsers(env);
-    if (!allowedList.length && posts.length) {
-      allowedList = [...new Set(posts.map(p => Number(p.uid)).filter(Boolean))].slice(0, MAX_POSTING_USERS);
+    const activeAuthorIds = new Set(posts.map(p => Number(p.uid)).filter(Boolean));
+    let allowedList = (await getAllowedPostUsers(env)).map(Number).filter(id => activeAuthorIds.has(id));
+    if (!allowedList.length && activeAuthorIds.size) {
+      allowedList = [...activeAuthorIds].slice(0, MAX_POSTING_USERS);
     }
     const allowedAuthors = new Set(allowedList.map(Number));
     const authorId = Number(from.id);
@@ -313,8 +331,8 @@ async function webhook(u, env) {
 
     await say(
       links.length
-        ? "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ". New post alerts run every 8–15 minutes."
-        : "Saved your post as " + handle + ". Include https:// links anytime to attach clickable links. New post alerts run every 8–15 minutes."
+        ? "Saved your post as " + handle + " with " + links.length + " link" + (links.length > 1 ? "s" : "") + ". Posts auto-delete after 1 week; alerts run every 8–15 minutes."
+        : "Saved your post as " + handle + ". Include https:// links anytime to attach clickable links. Posts auto-delete after 1 week; alerts run every 8–15 minutes."
     );
   }
 
