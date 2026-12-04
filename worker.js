@@ -138,19 +138,12 @@ async function runTenMinutePostDigest(env) {
   const totalLinks = posts.reduce((acc, p) => acc + (Array.isArray(p.links) ? p.links.length : 0), 0);
 
   const ownerReport =
-    label + " every 8–15 minutes.
-
-" +
-    "[Employer99 Engagement Analysis]
-" +
-    "• Engaged bot users: " + uniqueEngagedUsers + "
-" +
-    "• Registered users: " + users.length + "
-" +
-    "• Active posting users: " + postingAuthors + " / " + MAX_POSTING_USERS + "
-" +
-    "• Total posts: " + posts.length + " (" + totalLinks + " links)
-" +
+    label + " every 8–15 minutes.\n\n" +
+    "[Employer99 Engagement Analysis]\n" +
+    "• Engaged bot users: " + uniqueEngagedUsers + "\n" +
+    "• Registered users: " + users.length + "\n" +
+    "• Active posting users: " + postingAuthors + " / " + MAX_POSTING_USERS + "\n" +
+    "• Total posts: " + posts.length + " (" + totalLinks + " links)\n" +
     "• Bot interactions: " + Number(stats.botInteractions || 0);
 
   await Promise.allSettled(
