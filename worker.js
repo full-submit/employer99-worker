@@ -1,4 +1,4 @@
-// worker_v20.js — Employer99 Cloudflare Worker
+// worker.js (v20) — Employer99 Cloudflare Worker
 // Features: Auth, In-App & Bot Posts (7d TTL), Boosts, 25-Member Milestone Tracker, Server-Verified Reward Ads
 
 const CORS_HEADERS = {
@@ -36,7 +36,7 @@ export default {
         return await handleGetPosts(request, env);
       }
       if (path === "/posts" && request.method === "POST") {
-        return await handleCreatePostInApp(request, env);
+        return await handleCreatePost(request, env);
       }
       if (path === "/boost" && request.method === "POST") {
         return await handleBoost(request, env);
@@ -73,9 +73,9 @@ function buildMilestoneInfo(memberCount) {
   let headline = `Employer99 Community: ${memberCount} active builders! Next milestone at ${nextMilestone} members — payouts will arrive soon.`;
 
   if (memberCount >= 100 && currentMilestone >= 100) {
-    headline = `Milestone Complete: ${currentMilestone}+ members qualified on Employer99! Payouts will arrive soon — keep building & sharing real projects!`;
+    headline = `🎉 Milestone Complete: ${currentMilestone}+ members qualified on Employer99! Payouts will arrive soon — keep building & sharing real projects!`;
   } else if (currentMilestone >= 25) {
-    headline = `Milestone Complete: ${currentMilestone} members reached on Employer99! (${memberCount}/100 toward major unlock) — payouts will arrive soon.`;
+    headline = `🚀 Milestone Complete: ${currentMilestone} members reached on Employer99! (${memberCount}/100 toward major unlock) — payouts will arrive soon.`;
   }
 
   return {
@@ -105,28 +105,26 @@ async function getActivePosts(env) {
   return valid.sort((a, b) => (b.boostUntil || 0) - (a.boostUntil || 0) || b.createdAt - a.createdAt);
 }
 
-// Shared Post Validation & Creation Logic
-async function publishProjectPost(env, usersMap, userId, description, rawUrl) {
+async function publishPostForUser(env, usersMap, userId, description, url) {
   const user = usersMap[userId];
   if (!user) {
-    return { ok: false, status: 404, error: "User not registered. Please reload the app." };
+    return { ok: false, status: 404, error: "User not registered" };
   }
 
   const cleanDesc = String(description || "").trim();
-  const cleanUrl = String(rawUrl || "").trim();
+  const cleanUrl = String(url || "").trim();
 
   if (cleanDesc.length < 15) {
-    return { ok: false, status: 400, error: "Description must be at least 15 characters." };
+    return { ok: false, status: 400, error: "Description must be at least 15 characters" };
   }
-
   if (!/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
-    return { ok: false, status: 400, error: "Please provide a valid https:// URL." };
+    return { ok: false, status: 400, error: "Please provide a valid https:// link" };
   }
 
   const now = Date.now();
   if (now - (user.lastPostAt || 0) < COOLDOWN_MS) {
     const waitMin = Math.ceil((COOLDOWN_MS - (now - user.lastPostAt)) / 60000);
-    return { ok: false, status: 429, error: `Cooldown active: wait ${waitMin} min before posting again.` };
+    return { ok: false, status: 429, error: `Cooldown active: wait ${waitMin}m before posting again` };
   }
 
   const posts = await getActivePosts(env);
@@ -135,7 +133,7 @@ async function publishProjectPost(env, usersMap, userId, description, rawUrl) {
     return {
       ok: false,
       status: 429,
-      error: "All 5 active creator slots are currently full. Slots free up as 7-day posts expire.",
+      error: "All 5 active creator slots are full. Slots free up as 7-day posts expire.",
     };
   }
 
@@ -156,7 +154,7 @@ async function publishProjectPost(env, usersMap, userId, description, rawUrl) {
   await env.DB.put("posts", JSON.stringify(posts));
   await saveUsersMap(env, usersMap);
 
-  return { ok: true, status: 200, post: newPost, user };
+  return { ok: true, post: newPost, user };
 }
 
 // 1. Login & Auto-Register User
@@ -209,17 +207,16 @@ async function handleGetPosts(request, env) {
   });
 }
 
-// 3. Create Post Directly Inside Mini App
-async function handleCreatePostInApp(request, env) {
+// 3. Create Post Directly from Mini App
+async function handleCreatePost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
   if (!userId) return jsonResponse({ ok: false, error: "Missing userId" }, 400);
 
   const usersMap = await getUsersMap(env);
-  const result = await publishProjectPost(env, usersMap, userId, body.description, body.url);
-
+  const result = await publishPostForUser(env, usersMap, userId, body.description, body.url);
   if (!result.ok) {
-    return jsonResponse({ ok: false, error: result.error }, result.status);
+    return jsonResponse({ ok: false, error: result.error }, result.status || 400);
   }
 
   return jsonResponse({ ok: true, post: result.post, user: result.user });
@@ -355,7 +352,7 @@ async function handleTelegramWebhook(request, env) {
     await sendTelegramMessage(
       env,
       chatId,
-      "Welcome to Employer99! Open the Mini App to share projects, browse builds, and earn boost points—or send a message here with a 15+ char description and an https:// link."
+      "Welcome to Employer99! Open the Mini App to browse or publish community builds, watch rewarded ads for extra boost points, or send a message here with a 15+ char description and an https:// link."
     );
     return jsonResponse({ ok: true });
   }
@@ -365,20 +362,19 @@ async function handleTelegramWebhook(request, env) {
     await sendTelegramMessage(
       env,
       chatId,
-      "To publish a project card, include a 15+ char description and a valid https:// link."
+      "To publish a project card, send at least 15 characters describing your build along with a valid https:// link."
     );
     return jsonResponse({ ok: true });
   }
 
   const desc = text.replace(urlMatch[0], "").trim();
-  const result = await publishProjectPost(env, usersMap, userId, desc, urlMatch[0]);
-
+  const result = await publishPostForUser(env, usersMap, userId, desc, urlMatch[0]);
   if (!result.ok) {
     await sendTelegramMessage(env, chatId, result.error);
     return jsonResponse({ ok: true });
   }
 
-  await sendTelegramMessage(env, chatId, "Published to Employer99! Open the Mini App to view or boost your card.");
+  await sendTelegramMessage(env, chatId, "✅ Published to Employer99! Open the Mini App to view or boost your card.");
   return jsonResponse({ ok: true });
 }
 
