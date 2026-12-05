@@ -1,5 +1,6 @@
-// worker.js (v20) — Employer99 Cloudflare Worker
-// Features: Auth, In-App & Bot Posts (7d TTL), Boosts, 25-Member Milestone Tracker, Server-Verified Reward Ads
+// worker.js (v21) — Employer99 Cloudflare Worker
+// Features: Auth + Profile Picture Upload/GitHub Avatar, 7-Day Streak Check-In,
+// In-App & Bot Posts (7d TTL), Boosts, 25-Member Milestone Tracker, Server-Verified Reward Ads
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -10,11 +11,11 @@ const CORS_HEADERS = {
 const POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const MAX_POSTING_USERS = 5;
 const COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
-const DAILY_CHECKIN_POINTS = 5;
 const AD_REWARD_POINTS = 3;
 const MAX_DAILY_ADS = 3;
 const AD_COOLDOWN_MS = 60 * 1000; // 60 seconds between ad claims
 const MILESTONE_STEP = 25;
+const MAX_AVATAR_BYTES = 180 * 1024; // ~180 KB data URL cap for KV storage
 
 export default {
   async fetch(request, env) {
@@ -32,6 +33,9 @@ export default {
       if (path === "/login" && request.method === "POST") {
         return await handleLogin(request, env);
       }
+      if (path === "/profile" && request.method === "POST") {
+        return await handleUpdateProfile(request, env);
+      }
       if (path === "/posts" && request.method === "GET") {
         return await handleGetPosts(request, env);
       }
@@ -47,8 +51,11 @@ export default {
       if (path === "/reward-ad" && request.method === "POST") {
         return await handleRewardAd(request, env);
       }
+      if (path === "/status" && request.method === "GET") {
+        return await handleStatus(request, env);
+      }
 
-      return jsonResponse({ ok: true, service: "employer99-worker", version: "v20" });
+      return jsonResponse({ ok: true, service: "employer99-worker", version: "v21" });
     } catch (err) {
       return jsonResponse({ ok: false, error: err.message || "Server error" }, 500);
     }
@@ -64,6 +71,10 @@ function jsonResponse(data, status = 200) {
 
 function todayUTC() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function yesterdayUTC() {
+  return new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 function buildMilestoneInfo(memberCount) {
@@ -105,11 +116,38 @@ async function getActivePosts(env) {
   return valid.sort((a, b) => (b.boostUntil || 0) - (a.boostUntil || 0) || b.createdAt - a.createdAt);
 }
 
+function normalizeUser(user) {
+  if (typeof user.streakDays !== "number") user.streakDays = 0;
+  if (!Array.isArray(user.checkedDates)) user.checkedDates = [];
+  if (!user.avatarUrl) user.avatarUrl = "";
+  if (!user.githubUsername) user.githubUsername = "";
+  return user;
+}
+
+// Evaluate streak continuity when user logs in:
+// If user missed yesterday and hasn't checked in today, reset streak block counter cleanly
+function evaluateStreakOnLogin(user) {
+  normalizeUser(user);
+  const today = todayUTC();
+  const yesterday = yesterdayUTC();
+  let missedReset = false;
+  let previousStreak = user.streakDays;
+
+  if (user.lastCheckinDate && user.lastCheckinDate !== today && user.lastCheckinDate !== yesterday) {
+    if (user.streakDays > 0) {
+      missedReset = true;
+    }
+    user.streakDays = 0;
+  }
+  return { missedReset, previousStreak };
+}
+
 async function publishPostForUser(env, usersMap, userId, description, url) {
   const user = usersMap[userId];
   if (!user) {
     return { ok: false, status: 404, error: "User not registered" };
   }
+  normalizeUser(user);
 
   const cleanDesc = String(description || "").trim();
   const cleanUrl = String(url || "").trim();
@@ -137,10 +175,15 @@ async function publishPostForUser(env, usersMap, userId, description, url) {
     };
   }
 
+  const resolvedAvatar =
+    user.avatarUrl ||
+    (user.githubUsername ? `https://github.com/${encodeURIComponent(user.githubUsername)}.png` : "");
+
   const newPost = {
     id: `post_${now}_${userId}`,
     authorId: userId,
     authorName: user.username ? `@${user.username}` : user.firstName,
+    authorAvatar: resolvedAvatar,
     description: cleanDesc,
     url: cleanUrl,
     createdAt: now,
@@ -165,13 +208,19 @@ async function handleLogin(request, env) {
 
   const usersMap = await getUsersMap(env);
   const now = Date.now();
+  let isNewUser = false;
 
   if (!usersMap[userId]) {
+    isNewUser = true;
     usersMap[userId] = {
       userId,
       username: body.username || "",
       firstName: body.firstName || "Builder",
+      avatarUrl: body.photoUrl || "",
+      githubUsername: "",
       points: 10,
+      streakDays: 0,
+      checkedDates: [],
       joinedAt: now,
       lastCheckinDate: "",
       lastPostAt: 0,
@@ -179,35 +228,75 @@ async function handleLogin(request, env) {
       adsWatchedToday: 0,
       lastAdAt: 0,
     };
-    await saveUsersMap(env, usersMap);
   } else {
+    normalizeUser(usersMap[userId]);
     if (body.username) usersMap[userId].username = body.username;
     if (body.firstName) usersMap[userId].firstName = body.firstName;
-    await saveUsersMap(env, usersMap);
+    if (!usersMap[userId].avatarUrl && body.photoUrl) {
+      usersMap[userId].avatarUrl = body.photoUrl;
+    }
   }
+
+  const streakStatus = evaluateStreakOnLogin(usersMap[userId]);
+  await saveUsersMap(env, usersMap);
 
   const memberCount = Object.keys(usersMap).length;
   return jsonResponse({
     ok: true,
+    isNewUser,
+    streakStatus,
     user: usersMap[userId],
     milestone: buildMilestoneInfo(memberCount),
   });
 }
 
-// 2. Get Shared Feed + Milestone Info
+// 2. Update Profile Picture (GitHub username or Cloudflare KV uploaded image)
+async function handleUpdateProfile(request, env) {
+  const body = await request.json();
+  const userId = String(body.userId || "").trim();
+  if (!userId) return jsonResponse({ ok: false, error: "Missing userId" }, 400);
+
+  const usersMap = await getUsersMap(env);
+  const user = usersMap[userId];
+  if (!user) return jsonResponse({ ok: false, error: "User not registered" }, 404);
+  normalizeUser(user);
+
+  if (typeof body.githubUsername === "string") {
+    const gh = body.githubUsername.trim().replace(/^@/, "").replace(/[^a-zA-Z0-9-]/g, "");
+    user.githubUsername = gh;
+    if (gh) {
+      user.avatarUrl = `https://github.com/${gh}.png`;
+    }
+  }
+
+  if (typeof body.avatarDataUrl === "string" && body.avatarDataUrl.startsWith("data:image/")) {
+    if (body.avatarDataUrl.length > MAX_AVATAR_BYTES) {
+      return jsonResponse({ ok: false, error: "Image too large (keep under 130KB)" }, 400);
+    }
+    user.avatarUrl = body.avatarDataUrl;
+  }
+
+  await saveUsersMap(env, usersMap);
+  return jsonResponse({ ok: true, user });
+}
+
+// 3. Get Shared Feed + Milestone Info
 async function handleGetPosts(request, env) {
   const posts = await getActivePosts(env);
   const usersMap = await getUsersMap(env);
   const memberCount = Object.keys(usersMap).length;
+  const activeAuthors = new Set(posts.map((p) => p.authorId));
 
   return jsonResponse({
     ok: true,
     posts,
+    slotsUsed: activeAuthors.size,
+    slotsMax: MAX_POSTING_USERS,
     milestone: buildMilestoneInfo(memberCount),
   });
 }
 
-// 3. Create Post Directly from Mini App
+// 4. Create Post Directly from Mini App
 async function handleCreatePost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -222,7 +311,8 @@ async function handleCreatePost(request, env) {
   return jsonResponse({ ok: true, post: result.post, user: result.user });
 }
 
-// 4. Daily Check-in
+// 5. 7-Day Horizontal Block Check-In
+// Each consecutive day fills 1 of 7 blocks (+1 pt/day, +7 bonus pts on Day 7 completion = 14 pts total across 7 days)
 async function handleCheckin(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -231,20 +321,41 @@ async function handleCheckin(request, env) {
   const usersMap = await getUsersMap(env);
   const user = usersMap[userId];
   if (!user) return jsonResponse({ ok: false, error: "User not registered" }, 404);
+  normalizeUser(user);
 
   const today = todayUTC();
+  const yesterday = yesterdayUTC();
+
   if (user.lastCheckinDate === today) {
-    return jsonResponse({ ok: false, error: "Already checked in today", user });
+    return jsonResponse({ ok: false, error: "Today's block is already checked!", user });
   }
 
-  user.points = (user.points || 0) + DAILY_CHECKIN_POINTS;
+  // If a day was skipped, reset streak back to day 1
+  const wasSkipped = Boolean(user.lastCheckinDate && user.lastCheckinDate !== yesterday);
+  const nextDay = wasSkipped ? 1 : (user.streakDays % 7) + 1;
+
+  // Base 1 point per qualified day + 7 bonus points when completing all 7 blocks
+  const isSeventhDay = nextDay === 7;
+  const awarded = isSeventhDay ? 8 : 1;
+
+  user.streakDays = nextDay;
   user.lastCheckinDate = today;
+  user.points = (user.points || 0) + awarded;
+  user.checkedDates = [...user.checkedDates.slice(-6), today];
+
   await saveUsersMap(env, usersMap);
 
-  return jsonResponse({ ok: true, awarded: DAILY_CHECKIN_POINTS, user });
+  return jsonResponse({
+    ok: true,
+    dayNumber: nextDay,
+    isSeventhDay,
+    wasSkipped,
+    awarded,
+    user,
+  });
 }
 
-// 5. Server-Verified Rewarded Ad Claim (Daily Capped + Cooldown)
+// 6. Server-Verified Rewarded Ad Claim
 async function handleRewardAd(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -293,7 +404,7 @@ async function handleRewardAd(request, env) {
   });
 }
 
-// 6. Boost a Post Using Points
+// 7. Boost a Post Using Points
 async function handleBoost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -321,7 +432,25 @@ async function handleBoost(request, env) {
   return jsonResponse({ ok: true, user, post });
 }
 
-// 7. Telegram Bot Webhook (Submit Posts via Bot Chat)
+// 8. Quick Health & Posting Diagnostics Endpoint
+async function handleStatus(request, env) {
+  const usersMap = await getUsersMap(env);
+  const posts = await getActivePosts(env);
+  const activeAuthors = new Set(posts.map((p) => p.authorId));
+
+  return jsonResponse({
+    ok: true,
+    kvConnected: Boolean(env.DB),
+    botTokenConfigured: Boolean(env.BOT_TOKEN),
+    totalMembers: Object.keys(usersMap).length,
+    activePostsCount: posts.length,
+    creatorSlotsUsed: activeAuthors.size,
+    creatorSlotsMax: MAX_POSTING_USERS,
+    canNewCreatorPost: activeAuthors.size < MAX_POSTING_USERS,
+  });
+}
+
+// 9. Telegram Bot Webhook
 async function handleTelegramWebhook(request, env) {
   const update = await request.json();
   const msg = update.message;
@@ -337,7 +466,11 @@ async function handleTelegramWebhook(request, env) {
       userId,
       username: msg.from.username || "",
       firstName: msg.from.first_name || "Builder",
+      avatarUrl: "",
+      githubUsername: "",
       points: 10,
+      streakDays: 0,
+      checkedDates: [],
       joinedAt: Date.now(),
       lastCheckinDate: "",
       lastPostAt: 0,
@@ -352,7 +485,7 @@ async function handleTelegramWebhook(request, env) {
     await sendTelegramMessage(
       env,
       chatId,
-      "Welcome to Employer99! Open the Mini App to browse or publish community builds, watch rewarded ads for extra boost points, or send a message here with a 15+ char description and an https:// link."
+      "Welcome to Employer99! Open the Mini App to browse or publish community builds, complete your 7-day check-in streak, or watch rewarded ads for boost points."
     );
     return jsonResponse({ ok: true });
   }
