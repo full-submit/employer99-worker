@@ -1,8 +1,8 @@
-// worker_v24.js — Employer99 Cloudflare Worker
+// worker_v25.js — Employer99 Cloudflare Worker
 // Features:
 // - 3-Day Expiring Task Chat Threads (Auto-"Hi" + Task Checklist on Accept, Interactive Checklists, Two-Way User Replies)
 // - Task Owner Grant / Decline Controls + Optional Team / Followers Handshake Invite (Points Deduct on Handshake, Smooth Payout on Decline)
-// - Global Members Registry (/members) with Follower/Team Badges & Active Task Bell Alerts
+// - Global Members Registry (/members) with Post Counts (x/5), Tasks Accepted Counts, Sorting by Tasks Accepted, Blue Bells (has tasks) & Red Bells (accepted viewer's URL post task)
 // - Live URL Favicon & Domain Metadata Extraction
 // - 7-Day Streak Check-In, Server-Verified Rewarded Ads, Tiered Boosters, 25-Member Milestone Ticker
 
@@ -21,7 +21,7 @@ const MAX_DAILY_ADS = 3;
 const AD_COOLDOWN_MS = 60 * 1000;
 const MILESTONE_STEP = 25;
 const MAX_AVATAR_BYTES = 180 * 1024;
-const TEAM_HANDSHAKE_COST_PTS = 2; // Deducted from creator when team/follower handshake is completed
+const TEAM_HANDSHAKE_COST_PTS = 2;
 
 const BOOST_PLANS = {
   spark: { id: "spark", label: "Quick Spark", durationMs: 2 * 60 * 60 * 1000, cost: 2, tier: 1 },
@@ -91,7 +91,7 @@ export default {
         return await handleStatus(request, env);
       }
 
-      return jsonResponse({ ok: true, service: "employer99-worker", version: "v24" });
+      return jsonResponse({ ok: true, service: "employer99-worker", version: "v25" });
     } catch (err) {
       return jsonResponse({ ok: false, error: err.message || "Server error" }, 500);
     }
@@ -188,7 +188,6 @@ async function getActivePosts(env) {
   });
 }
 
-// 3-day TTL enforcement on all task conversation threads
 async function getActiveThreads(env) {
   const raw = (await env.DB.get("task_threads", "json")) || [];
   const now = Date.now();
@@ -360,6 +359,7 @@ async function handleLogin(request, env) {
     normalizeUser(usersMap[userId]);
     if (body.username) usersMap[userId].username = body.username;
     if (body.firstName) usersMap[userId].firstName = body.firstName;
+    if (body.authSource) usersMap[userId].authSource = body.authSource;
     if (!usersMap[userId].avatarUrl && body.photoUrl) {
       usersMap[userId].avatarUrl = body.photoUrl;
     }
@@ -409,15 +409,27 @@ async function handleUpdateProfile(request, env) {
   return jsonResponse({ ok: true, user });
 }
 
-// 3. Global Members List for Left Slide-Over Side Menu (with Task Bell Indicators & Team Badges)
+// 3. Global Members List with Post Counts, Tasks Accepted Counts, Blue Bell & Red Bell Alerts
 async function handleGetMembers(request, env) {
   const url = new URL(request.url);
   const viewerId = String(url.searchParams.get("userId") || "").trim();
+  const sortBy = String(url.searchParams.get("sortBy") || "tasks_accepted");
 
   const usersMap = await getUsersMap(env);
+  const posts = await getActivePosts(env);
   const threads = await getActiveThreads(env);
   const viewer = usersMap[viewerId] ? normalizeUser(usersMap[viewerId]) : null;
   const viewerTeam = new Set(viewer ? viewer.teamConnections : []);
+
+  const postCountByAuthor = {};
+  for (const p of posts) {
+    postCountByAuthor[p.authorId] = (postCountByAuthor[p.authorId] || 0) + 1;
+  }
+
+  const tasksAcceptedCountByWorker = {};
+  for (const t of threads) {
+    tasksAcceptedCountByWorker[t.workerId] = (tasksAcceptedCountByWorker[t.workerId] || 0) + 1;
+  }
 
   const members = Object.values(usersMap)
     .map((rawUser) => {
@@ -426,11 +438,27 @@ async function handleGetMembers(request, env) {
         u.avatarUrl ||
         (u.githubUsername ? `https://github.com/${encodeURIComponent(u.githubUsername)}.png` : "");
 
-      const activeThreadWithViewer = threads.find(
+      const postsCount = postCountByAuthor[u.userId] || 0;
+      const tasksAcceptedCount = tasksAcceptedCountByWorker[u.userId] || 0;
+
+      // Red Bell: this user accepted a task from the viewer's URL post (active / ready_for_review / pending team invite)
+      const acceptedViewerPostThread = threads.find(
         (t) =>
-          (t.ownerId === viewerId && t.workerId === u.userId) ||
-          (t.workerId === viewerId && t.ownerId === u.userId)
+          t.ownerId === viewerId &&
+          t.workerId === u.userId &&
+          (t.status === "active" || t.status === "ready_for_review" || t.teamInviteStatus === "pending")
       );
+
+      // Blue Bell: this user has active tasks accepted/in progress
+      const hasBlueBell = tasksAcceptedCount > 0 && !acceptedViewerPostThread;
+
+      const anyThreadWithViewer =
+        acceptedViewerPostThread ||
+        threads.find(
+          (t) =>
+            (t.ownerId === viewerId && t.workerId === u.userId) ||
+            (t.workerId === viewerId && t.ownerId === u.userId)
+        );
 
       return {
         userId: u.userId,
@@ -441,25 +469,36 @@ async function handleGetMembers(request, env) {
         points: u.points || 0,
         streakDays: u.streakDays || 0,
         joinedAt: u.joinedAt || 0,
+        postsCount,
+        maxPosts: MAX_POSTING_USERS,
+        tasksAcceptedCount,
         isTeammate: viewerTeam.has(u.userId),
-        hasActiveTaskAlert: Boolean(
-          activeThreadWithViewer &&
-            (activeThreadWithViewer.status === "active" ||
-              activeThreadWithViewer.status === "ready_for_review" ||
-              activeThreadWithViewer.teamInviteStatus === "pending")
-        ),
-        activeThreadId: activeThreadWithViewer ? activeThreadWithViewer.id : "",
+        hasRedBell: Boolean(acceptedViewerPostThread),
+        hasBlueBell,
+        activeThreadId: anyThreadWithViewer ? anyThreadWithViewer.id : "",
       };
     })
     .sort((a, b) => {
-      if (a.hasActiveTaskAlert !== b.hasActiveTaskAlert) return a.hasActiveTaskAlert ? -1 : 1;
-      if (a.isTeammate !== b.isTeammate) return a.isTeammate ? -1 : 1;
-      return b.points - a.points || b.joinedAt - a.joinedAt;
+      if (sortBy === "points") {
+        return b.points - a.points || b.tasksAcceptedCount - a.tasksAcceptedCount;
+      }
+      if (sortBy === "alerts_first") {
+        if (a.hasRedBell !== b.hasRedBell) return a.hasRedBell ? -1 : 1;
+        if (a.hasBlueBell !== b.hasBlueBell) return a.hasBlueBell ? -1 : 1;
+        return b.tasksAcceptedCount - a.tasksAcceptedCount || b.postsCount - a.postsCount;
+      }
+      // Default: sort by tasks accepted descending, with red bell alerts prioritized
+      if (b.tasksAcceptedCount !== a.tasksAcceptedCount) {
+        return b.tasksAcceptedCount - a.tasksAcceptedCount;
+      }
+      if (a.hasRedBell !== b.hasRedBell) return a.hasRedBell ? -1 : 1;
+      return b.postsCount - a.postsCount || b.points - a.points;
     });
 
   return jsonResponse({
     ok: true,
     totalMembers: members.length,
+    sortBy,
     members,
   });
 }
@@ -545,7 +584,7 @@ async function handleGetThreads(request, env) {
   });
 }
 
-// 7. Worker Accepts a Feed URL Task -> Auto-Sends "Hi" + Main Creator's Task Checklist & Notifies Creator
+// 7. Worker Accepts a Feed URL Task
 async function handleAcceptTask(request, env) {
   const body = await request.json();
   const workerId = String(body.userId || "").trim();
@@ -626,14 +665,14 @@ async function handleAcceptTask(request, env) {
     await sendTelegramMessage(
       env,
       ownerChatId,
-      `🔔 ${workerName} accepted your URL task (${post.url})!\nOpen Employer99 Messages to track their checklist and Grant or Decline.`
+      `🔴 ${workerName} accepted your URL task (${post.url})!\nOpen Employer99 Messages to track their checklist and Grant or Decline.`
     );
   }
 
   return jsonResponse({ ok: true, thread });
 }
 
-// 8. Toggle Live Checklist Step inside Thread
+// 8. Toggle Live Checklist Step
 async function handleToggleChecklistItem(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -664,7 +703,7 @@ async function handleToggleChecklistItem(request, env) {
   return jsonResponse({ ok: true, thread });
 }
 
-// 9. Two-Way Reply & Slash Commands (/checklist, /done, /thank)
+// 9. Two-Way Reply & Slash Commands
 async function handleThreadReply(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -811,7 +850,7 @@ async function handleOwnerDecision(request, env) {
   return jsonResponse({ ok: true, thread, user: owner });
 }
 
-// 11. Creator Sends Thank You + Optional Team / Followers Handshake Invite (after Grant)
+// 11. Creator Sends Thank You + Optional Team / Followers Handshake Invite
 async function handleTeamInvite(request, env) {
   const body = await request.json();
   const ownerId = String(body.userId || "").trim();
@@ -862,7 +901,7 @@ async function handleTeamInvite(request, env) {
   return jsonResponse({ ok: true, thread, user: owner });
 }
 
-// 12. Worker Accepts or Declines the Optional Team / Followers Handshake
+// 12. Worker Accepts or Declines Optional Team / Followers Handshake
 async function handleTeamRespond(request, env) {
   const body = await request.json();
   const workerId = String(body.userId || "").trim();
@@ -1048,7 +1087,7 @@ async function handleStatus(request, env) {
 
   return jsonResponse({
     ok: true,
-    version: "v24",
+    version: "v25",
     kvConnected: Boolean(env.DB),
     totalMembers: Object.keys(usersMap).length,
     activePostsCount: posts.length,
