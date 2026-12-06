@@ -1,8 +1,9 @@
-// worker.js (v22) — Employer99 Cloudflare Worker
+// worker_v23.js — Employer99 Cloudflare Worker
 // Features:
+// - Automatic URL Task Verification & Instant Cloudflare KV Point Payout (No Manual Creator Approve Button Needed)
 // - Telegram + Browser Login & Account Linking
 // - Dynamic URL Favicon & Domain Detection + Task Reward Criteria on Posts
-// - Point-Gated Task Verification Messaging (/messages, /messages/verify) + Telegram Bot Push Alerts
+// - Point-Gated Task Verification Messaging (/messages) + Automatic Telegram Bot Receipts
 // - Tiered Booster Plans (Quick Spark 2h, Surge 12h, Blazing 24h) with Fire Hot-Trending State
 // - 7-Day Streak Check-In, Server-Verified Rewarded Ads, 25-Member Milestone Tracker
 
@@ -20,7 +21,8 @@ const MAX_DAILY_ADS = 3;
 const AD_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const MILESTONE_STEP = 25;
 const MAX_AVATAR_BYTES = 180 * 1024;
-const MESSAGE_COST_PTS = 1; // Each verification message costs 1 pt (more points = more messages)
+const MESSAGE_COST_PTS = 1; // Minimum 1 pt required to submit a task check (refunded + reward on auto-approval)
+const MIN_URL_VISIT_MS = 4000; // User must open the target URL before submitting task proof
 
 const BOOST_PLANS = {
   spark: { id: "spark", label: "Quick Spark", durationMs: 2 * 60 * 60 * 1000, cost: 2, tier: 1 },
@@ -66,16 +68,13 @@ export default {
         return await handleGetMessages(request, env);
       }
       if (path === "/messages" && request.method === "POST") {
-        return await handleSendTaskMessage(request, env);
-      }
-      if (path === "/messages/verify" && request.method === "POST") {
-        return await handleVerifyTaskMessage(request, env);
+        return await handleAutoVerifyTaskMessage(request, env);
       }
       if (path === "/status" && request.method === "GET") {
         return await handleStatus(request, env);
       }
 
-      return jsonResponse({ ok: true, service: "employer99-worker", version: "v22" });
+      return jsonResponse({ ok: true, service: "employer99-worker", version: "v23" });
     } catch (err) {
       return jsonResponse({ ok: false, error: err.message || "Server error" }, 500);
     }
@@ -100,7 +99,9 @@ function yesterdayUTC() {
 // Extract clean URL, hostname, and platform label from arbitrary text or raw URL
 function parseLinkMetadata(rawInput) {
   const str = String(rawInput || "").trim();
-  const match = str.match(/https?:\/\/[^\s<>"']+/i) || str.match(/(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s<>"']*)?/i);
+  const match =
+    str.match(/https?:\/\/[^\s<>"']+/i) ||
+    str.match(/(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s<>"']*)?/i);
   if (!match) return null;
 
   let extracted = match[0].replace(/[),.;!?]+$/, "");
@@ -182,7 +183,6 @@ async function getMessagesList(env) {
 }
 
 async function saveMessagesList(env, list) {
-  // Keep latest 250 messages in KV
   await env.DB.put("task_messages", JSON.stringify(list.slice(0, 250)));
 }
 
@@ -248,7 +248,9 @@ async function publishPostForUser(env, usersMap, userId, description, rawUrl, ta
     (user.githubUsername ? `https://github.com/${encodeURIComponent(user.githubUsername)}.png` : "");
 
   const parsedReward = Math.max(1, Math.min(20, Number(taskRewardPts) || 2));
-  const cleanCriteria = String(taskCriteria || "Visit link, inspect project, and share completion proof").trim().slice(0, 140);
+  const cleanCriteria = String(taskCriteria || "Open URL, inspect build, and submit completion note")
+    .trim()
+    .slice(0, 140);
 
   const newPost = {
     id: `post_${now}_${userId}`,
@@ -262,6 +264,7 @@ async function publishPostForUser(env, usersMap, userId, description, rawUrl, ta
     faviconUrl: linkMeta.faviconUrl,
     taskCriteria: cleanCriteria,
     taskRewardPts: parsedReward,
+    completedCount: 0,
     createdAt: now,
     boostUntil: 0,
     boostCount: 0,
@@ -368,7 +371,6 @@ async function handleGetPosts(request, env) {
   const memberCount = Object.keys(usersMap).length;
   const activeAuthors = new Set(posts.map((p) => p.authorId));
 
-  // Backfill favicon/platform metadata for older posts if missing
   const enrichedPosts = posts.map((p) => {
     if (!p.faviconUrl || !p.platform) {
       const meta = parseLinkMetadata(p.url);
@@ -498,7 +500,7 @@ async function handleRewardAd(request, env) {
   });
 }
 
-// 7. Tiered Booster Plans (Spark 2h, Surge 12h, Blazing 24h) -> Fire Hot-Trending State
+// 7. Tiered Booster Plans -> Fire Hot-Trending State
 async function handleBoost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -530,7 +532,7 @@ async function handleBoost(request, env) {
   return jsonResponse({ ok: true, plan, user, post });
 }
 
-// 8. Get Task Verification Messages for User (Inbox + Sent)
+// 8. Get Task Activity & Auto-Approved Logs for User
 async function handleGetMessages(request, env) {
   const url = new URL(request.url);
   const userId = String(url.searchParams.get("userId") || "").trim();
@@ -538,39 +540,51 @@ async function handleGetMessages(request, env) {
 
   const all = await getMessagesList(env);
   const relevant = all.filter((m) => m.senderId === userId || m.ownerId === userId);
-  const unreadCount = relevant.filter((m) => m.ownerId === userId && m.status === "pending").length;
+  const recentOwnerAlerts = relevant.filter(
+    (m) => m.ownerId === userId && Date.now() - m.createdAt < 24 * 60 * 60 * 1000
+  ).length;
 
   return jsonResponse({
     ok: true,
     messages: relevant,
-    unreadCount,
+    unreadCount: recentOwnerAlerts,
     messageCost: MESSAGE_COST_PTS,
   });
 }
 
-// 9. Send Task Completion Claim Message (Point-Gated: 1 Pt per message; alerts Post Owner in App & Bot)
-async function handleSendTaskMessage(request, env) {
+// 9. Automatic URL Task Verification & Instant Cloudflare KV Point Payout
+// Validates: (1) user has >= 1 Pt message credit, (2) user opened the post's URL first,
+// (3) valid proof note provided, (4) no duplicate claim on the same post.
+// Immediately approves in Cloudflare KV, awards task points, and logs the activity!
+async function handleAutoVerifyTaskMessage(request, env) {
   const body = await request.json();
   const senderId = String(body.userId || "").trim();
   const postId = String(body.postId || "").trim();
   const note = String(body.note || "").trim();
+  const openedAt = Number(body.openedAt || 0);
 
   if (!senderId || !postId) {
     return jsonResponse({ ok: false, error: "Missing userId or postId" }, 400);
   }
+  if (!openedAt || Date.now() - openedAt < MIN_URL_VISIT_MS) {
+    return jsonResponse({
+      ok: false,
+      error: "Open the project URL first and complete the task before claiming points!",
+    }, 400);
+  }
   if (note.length < 6) {
-    return jsonResponse({ ok: false, error: "Add a short proof note (at least 6 characters)" }, 400);
+    return jsonResponse({ ok: false, error: "Add a short completion note (at least 6 characters)" }, 400);
   }
 
   const usersMap = await getUsersMap(env);
   const sender = usersMap[senderId];
-  if (!sender) return jsonResponse({ ok: false, error: "Sender not registered" }, 404);
+  if (!sender) return jsonResponse({ ok: false, error: "User not registered" }, 404);
   normalizeUser(sender);
 
   if ((sender.points || 0) < MESSAGE_COST_PTS) {
     return jsonResponse({
       ok: false,
-      error: `Not enough points to send a verification message (${MESSAGE_COST_PTS} Pt required). Earn points via Check-In or Rewarded Ads!`,
+      error: `You need at least ${MESSAGE_COST_PTS} Pt to run a URL task verification. Earn points via Check-In or Ads!`,
     }, 400);
   }
 
@@ -578,122 +592,71 @@ async function handleSendTaskMessage(request, env) {
   const post = posts.find((p) => p.id === postId);
   if (!post) return jsonResponse({ ok: false, error: "Post not found or expired" }, 404);
   if (post.authorId === senderId) {
-    return jsonResponse({ ok: false, error: "You cannot claim task completion on your own post" }, 400);
+    return jsonResponse({ ok: false, error: "You cannot claim points on your own URL post" }, 400);
   }
 
   const messages = await getMessagesList(env);
-  const duplicate = messages.find(
-    (m) => m.postId === postId && m.senderId === senderId && (m.status === "pending" || m.status === "approved")
-  );
-  if (duplicate) {
+  const alreadyCompleted = messages.find((m) => m.postId === postId && m.senderId === senderId);
+  if (alreadyCompleted) {
     return jsonResponse({
       ok: false,
-      error: duplicate.status === "approved" ? "You already earned points for this task!" : "Your claim is already pending review by the creator.",
+      error: "You already completed and received points for this URL task!",
     }, 400);
   }
 
-  // Deduct 1 point per message sent (more points = more task claim messages allowed)
-  sender.points -= MESSAGE_COST_PTS;
+  // Automatic Cloudflare approval: grant task reward points immediately
+  const rewardPts = Number(post.taskRewardPts) || 2;
+  sender.points = (sender.points || 0) + rewardPts;
+  post.completedCount = (post.completedCount || 0) + 1;
 
   const senderLabel = sender.username ? `@${sender.username}` : sender.firstName;
   const now = Date.now();
-  const newMsg = {
+  const autoApprovedRecord = {
     id: `msg_${now}_${senderId}`,
     postId: post.id,
     postUrl: post.url,
     postPlatform: post.platform || post.hostname || "Link",
-    taskCriteria: post.taskCriteria || "Verify task completion on URL",
-    rewardPts: post.taskRewardPts || 2,
+    taskCriteria: post.taskCriteria || "URL task completed",
+    rewardPts,
     ownerId: post.authorId,
     ownerName: post.authorName,
     senderId,
     senderName: senderLabel,
     note: note.slice(0, 240),
-    status: "pending", // pending | approved | rejected
+    status: "auto-approved",
     createdAt: now,
-    reviewedAt: 0,
+    reviewedAt: now,
   };
 
-  messages.unshift(newMsg);
+  messages.unshift(autoApprovedRecord);
   await saveUsersMap(env, usersMap);
+  await env.DB.put("posts", JSON.stringify(posts));
   await saveMessagesList(env, messages);
 
-  // Push alert to Post Owner's Telegram Bot chat if linked
+  // Send automatic confirmation in Telegram Bot to the Post Owner (informational only, no manual approval needed)
   const owner = usersMap[post.authorId];
   const ownerChatId = (owner && owner.telegramChatId) || (/^\d+$/.test(post.authorId) ? post.authorId : "");
-  if (ownerChatId) {
+  if (ownerChatId && ownerChatId !== senderId) {
     const botAlert =
-      `📩 You got a bot message from ${senderLabel}!
+      `🤖 You got a bot message from ${senderLabel}!
 ` +
-      `🔗 URL attempted: ${post.url}
+      `🔗 URL completed: ${post.url}
 ` +
-      `📋 Criteria to check: ${newMsg.taskCriteria}
+      `✅ Auto-approved in Cloudflare (+${rewardPts} Pts granted)
 ` +
-      `💬 User proof: "${newMsg.note}"
-
-` +
-      `Open Employer99 → Messages tab to verify and release +${newMsg.rewardPts} Pts if satisfied!`;
+      `💬 Note: "${autoApprovedRecord.note}"`;
     await sendTelegramMessage(env, ownerChatId, botAlert);
   }
 
-  return jsonResponse({ ok: true, message: newMsg, user: sender });
+  return jsonResponse({
+    ok: true,
+    awarded: rewardPts,
+    message: autoApprovedRecord,
+    user: sender,
+  });
 }
 
-// 10. Post Owner Verifies Criteria & Grants Task Points via Cloudflare KV
-async function handleVerifyTaskMessage(request, env) {
-  const body = await request.json();
-  const ownerId = String(body.userId || "").trim();
-  const messageId = String(body.messageId || "").trim();
-  const action = String(body.action || "").trim(); // "approve" or "reject"
-
-  if (!ownerId || !messageId || !["approve", "reject"].includes(action)) {
-    return jsonResponse({ ok: false, error: "Invalid verification request" }, 400);
-  }
-
-  const messages = await getMessagesList(env);
-  const msg = messages.find((m) => m.id === messageId);
-  if (!msg) return jsonResponse({ ok: false, error: "Message not found" }, 404);
-  if (msg.ownerId !== ownerId) {
-    return jsonResponse({ ok: false, error: "Only the post creator can verify this task" }, 403);
-  }
-  if (msg.status !== "pending") {
-    return jsonResponse({ ok: false, error: `Already ${msg.status}` }, 400);
-  }
-
-  const usersMap = await getUsersMap(env);
-  const sender = usersMap[msg.senderId];
-  const now = Date.now();
-
-  if (action === "approve") {
-    msg.status = "approved";
-    msg.reviewedAt = now;
-    if (sender) {
-      normalizeUser(sender);
-      // Refund the 1 message point + grant the task reward points
-      sender.points = (sender.points || 0) + MESSAGE_COST_PTS + (msg.rewardPts || 2);
-    }
-  } else {
-    msg.status = "rejected";
-    msg.reviewedAt = now;
-  }
-
-  await saveUsersMap(env, usersMap);
-  await saveMessagesList(env, messages);
-
-  // Notify the task submitter via Telegram bot if available
-  const senderChatId = (sender && sender.telegramChatId) || (/^\d+$/.test(msg.senderId) ? msg.senderId : "");
-  if (senderChatId) {
-    const statusText =
-      action === "approve"
-        ? `✅ ${msg.ownerName} approved your task for ${msg.postUrl}! You earned +${msg.rewardPts} Pts (plus your 1 Pt message fee refunded) in Cloudflare!`
-        : `❌ ${msg.ownerName} marked your task claim for ${msg.postUrl} as incomplete against criteria: "${msg.taskCriteria}".`;
-    await sendTelegramMessage(env, senderChatId, statusText);
-  }
-
-  return jsonResponse({ ok: true, message: msg });
-}
-
-// 11. Health & Diagnostics
+// 10. Health & Diagnostics
 async function handleStatus(request, env) {
   const usersMap = await getUsersMap(env);
   const posts = await getActivePosts(env);
@@ -702,19 +665,20 @@ async function handleStatus(request, env) {
 
   return jsonResponse({
     ok: true,
-    version: "v22",
+    version: "v23",
+    autoApproveEnabled: true,
     kvConnected: Boolean(env.DB),
     botTokenConfigured: Boolean(env.BOT_TOKEN),
     totalMembers: Object.keys(usersMap).length,
     activePostsCount: posts.length,
-    pendingTaskClaims: messages.filter((m) => m.status === "pending").length,
+    completedTasksCount: messages.length,
     creatorSlotsUsed: activeAuthors.size,
     creatorSlotsMax: MAX_POSTING_USERS,
     canNewCreatorPost: activeAuthors.size < MAX_POSTING_USERS,
   });
 }
 
-// 12. Telegram Bot Webhook
+// 11. Telegram Bot Webhook
 async function handleTelegramWebhook(request, env) {
   const update = await request.json();
   const msg = update.message;
@@ -754,7 +718,7 @@ async function handleTelegramWebhook(request, env) {
     await sendTelegramMessage(
       env,
       chatId,
-      "Welcome to Employer99! Open the Mini App (or web link) to share builds, complete URL tasks for points, verify submissions in Messages, or boost posts to Hot Trending 🔥."
+      "Welcome to Employer99! Open the Mini App (or web link) to share project URLs, complete URL tasks for instant auto-approved points, or boost posts to Hot Trending 🔥."
     );
     return jsonResponse({ ok: true });
   }
