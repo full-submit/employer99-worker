@@ -1,11 +1,10 @@
-// worker_v23.js — Employer99 Cloudflare Worker
+// worker_v24.js — Employer99 Cloudflare Worker
 // Features:
-// - Automatic URL Task Verification & Instant Cloudflare KV Point Payout (No Manual Creator Approve Button Needed)
-// - Telegram + Browser Login & Account Linking
-// - Dynamic URL Favicon & Domain Detection + Task Reward Criteria on Posts
-// - Point-Gated Task Verification Messaging (/messages) + Automatic Telegram Bot Receipts
-// - Tiered Booster Plans (Quick Spark 2h, Surge 12h, Blazing 24h) with Fire Hot-Trending State
-// - 7-Day Streak Check-In, Server-Verified Rewarded Ads, 25-Member Milestone Tracker
+// - 3-Day Expiring Task Chat Threads (Auto-"Hi" + Task Checklist on Accept, Interactive Checklists, Two-Way User Replies)
+// - Task Owner Grant / Decline Controls + Optional Team / Followers Handshake Invite (Points Deduct on Handshake, Smooth Payout on Decline)
+// - Global Members Registry (/members) with Follower/Team Badges & Active Task Bell Alerts
+// - Live URL Favicon & Domain Metadata Extraction
+// - 7-Day Streak Check-In, Server-Verified Rewarded Ads, Tiered Boosters, 25-Member Milestone Ticker
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -14,15 +13,15 @@ const CORS_HEADERS = {
 };
 
 const POST_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const THREAD_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days for task messages
 const MAX_POSTING_USERS = 5;
 const COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
 const AD_REWARD_POINTS = 3;
 const MAX_DAILY_ADS = 3;
-const AD_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const AD_COOLDOWN_MS = 60 * 1000;
 const MILESTONE_STEP = 25;
 const MAX_AVATAR_BYTES = 180 * 1024;
-const MESSAGE_COST_PTS = 1; // Minimum 1 pt required to submit a task check (refunded + reward on auto-approval)
-const MIN_URL_VISIT_MS = 4000; // User must open the target URL before submitting task proof
+const TEAM_HANDSHAKE_COST_PTS = 2; // Deducted from creator when team/follower handshake is completed
 
 const BOOST_PLANS = {
   spark: { id: "spark", label: "Quick Spark", durationMs: 2 * 60 * 60 * 1000, cost: 2, tier: 1 },
@@ -49,6 +48,9 @@ export default {
       if (path === "/profile" && request.method === "POST") {
         return await handleUpdateProfile(request, env);
       }
+      if (path === "/members" && request.method === "GET") {
+        return await handleGetMembers(request, env);
+      }
       if (path === "/posts" && request.method === "GET") {
         return await handleGetPosts(request, env);
       }
@@ -64,17 +66,32 @@ export default {
       if (path === "/reward-ad" && request.method === "POST") {
         return await handleRewardAd(request, env);
       }
-      if (path === "/messages" && request.method === "GET") {
-        return await handleGetMessages(request, env);
+      if (path === "/threads" && request.method === "GET") {
+        return await handleGetThreads(request, env);
       }
-      if (path === "/messages" && request.method === "POST") {
-        return await handleAutoVerifyTaskMessage(request, env);
+      if (path === "/threads/accept" && request.method === "POST") {
+        return await handleAcceptTask(request, env);
+      }
+      if (path === "/threads/reply" && request.method === "POST") {
+        return await handleThreadReply(request, env);
+      }
+      if (path === "/threads/toggle-check" && request.method === "POST") {
+        return await handleToggleChecklistItem(request, env);
+      }
+      if (path === "/threads/decision" && request.method === "POST") {
+        return await handleOwnerDecision(request, env);
+      }
+      if (path === "/threads/team-invite" && request.method === "POST") {
+        return await handleTeamInvite(request, env);
+      }
+      if (path === "/threads/team-respond" && request.method === "POST") {
+        return await handleTeamRespond(request, env);
       }
       if (path === "/status" && request.method === "GET") {
         return await handleStatus(request, env);
       }
 
-      return jsonResponse({ ok: true, service: "employer99-worker", version: "v23" });
+      return jsonResponse({ ok: true, service: "employer99-worker", version: "v24" });
     } catch (err) {
       return jsonResponse({ ok: false, error: err.message || "Server error" }, 500);
     }
@@ -96,7 +113,6 @@ function yesterdayUTC() {
   return new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-// Extract clean URL, hostname, and platform label from arbitrary text or raw URL
 function parseLinkMetadata(rawInput) {
   const str = String(rawInput || "").trim();
   const match =
@@ -140,19 +156,13 @@ function buildMilestoneInfo(memberCount) {
   const nextMilestone = currentMilestone + MILESTONE_STEP;
 
   let headline = `Employer99 Community: ${memberCount} active builders! Next milestone at ${nextMilestone} members — payouts will arrive soon.`;
-
   if (memberCount >= 100 && currentMilestone >= 100) {
     headline = `🎉 Milestone Complete: ${currentMilestone}+ members qualified on Employer99! Payouts will arrive soon — keep building & sharing real projects!`;
   } else if (currentMilestone >= 25) {
     headline = `🚀 Milestone Complete: ${currentMilestone} members reached on Employer99! (${memberCount}/100 toward major unlock) — payouts will arrive soon.`;
   }
 
-  return {
-    memberCount,
-    currentMilestone,
-    nextMilestone,
-    headline,
-  };
+  return { memberCount, currentMilestone, nextMilestone, headline };
 }
 
 async function getUsersMap(env) {
@@ -178,17 +188,27 @@ async function getActivePosts(env) {
   });
 }
 
-async function getMessagesList(env) {
-  return (await env.DB.get("task_messages", "json")) || [];
+// 3-day TTL enforcement on all task conversation threads
+async function getActiveThreads(env) {
+  const raw = (await env.DB.get("task_threads", "json")) || [];
+  const now = Date.now();
+  const valid = raw.filter((t) => now - t.createdAt < THREAD_TTL_MS);
+  if (valid.length !== raw.length) {
+    await env.DB.put("task_threads", JSON.stringify(valid));
+  }
+  return valid;
 }
 
-async function saveMessagesList(env, list) {
-  await env.DB.put("task_messages", JSON.stringify(list.slice(0, 250)));
+async function saveActiveThreads(env, threads) {
+  const now = Date.now();
+  const valid = threads.filter((t) => now - t.createdAt < THREAD_TTL_MS).slice(0, 200);
+  await env.DB.put("task_threads", JSON.stringify(valid));
 }
 
 function normalizeUser(user) {
   if (typeof user.streakDays !== "number") user.streakDays = 0;
   if (!Array.isArray(user.checkedDates)) user.checkedDates = [];
+  if (!Array.isArray(user.teamConnections)) user.teamConnections = [];
   if (!user.avatarUrl) user.avatarUrl = "";
   if (!user.githubUsername) user.githubUsername = "";
   if (!user.authSource) user.authSource = "telegram";
@@ -210,6 +230,30 @@ function evaluateStreakOnLogin(user) {
     user.streakDays = 0;
   }
   return { missedReset, previousStreak };
+}
+
+function parseChecklistSteps(rawChecklist) {
+  const str = String(rawChecklist || "").trim();
+  if (!str) {
+    return [
+      { id: "step_1", text: "Open project URL & inspect live build", done: false },
+      { id: "step_2", text: "Verify core feature or repo link", done: false },
+    ];
+  }
+  const parts = str
+    .split(/\n|,|;|\|/)
+    .map((s) => s.replace(/^[-*•\d.)\s]+/, "").trim())
+    .filter(Boolean)
+    .slice(0, 6);
+
+  if (!parts.length) {
+    return [{ id: "step_1", text: str.slice(0, 120), done: false }];
+  }
+  return parts.map((text, idx) => ({
+    id: `step_${idx + 1}_${Date.now().toString(36).slice(-3)}`,
+    text: text.slice(0, 120),
+    done: false,
+  }));
 }
 
 async function publishPostForUser(env, usersMap, userId, description, rawUrl, taskCriteria, taskRewardPts) {
@@ -248,9 +292,9 @@ async function publishPostForUser(env, usersMap, userId, description, rawUrl, ta
     (user.githubUsername ? `https://github.com/${encodeURIComponent(user.githubUsername)}.png` : "");
 
   const parsedReward = Math.max(1, Math.min(20, Number(taskRewardPts) || 2));
-  const cleanCriteria = String(taskCriteria || "Open URL, inspect build, and submit completion note")
+  const cleanCriteria = String(taskCriteria || "Open URL, inspect live build, check off steps")
     .trim()
-    .slice(0, 140);
+    .slice(0, 220);
 
   const newPost = {
     id: `post_${now}_${userId}`,
@@ -281,7 +325,7 @@ async function publishPostForUser(env, usersMap, userId, description, rawUrl, ta
   return { ok: true, post: newPost, user };
 }
 
-// 1. Unified Telegram + Browser Login
+// 1. Login & Registration
 async function handleLogin(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -304,6 +348,7 @@ async function handleLogin(request, env) {
       points: 10,
       streakDays: 0,
       checkedDates: [],
+      teamConnections: [],
       joinedAt: now,
       lastCheckinDate: "",
       lastPostAt: 0,
@@ -336,7 +381,7 @@ async function handleLogin(request, env) {
   });
 }
 
-// 2. Update Profile Picture
+// 2. Profile Photo Update
 async function handleUpdateProfile(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -364,7 +409,62 @@ async function handleUpdateProfile(request, env) {
   return jsonResponse({ ok: true, user });
 }
 
-// 3. Get Shared Feed
+// 3. Global Members List for Left Slide-Over Side Menu (with Task Bell Indicators & Team Badges)
+async function handleGetMembers(request, env) {
+  const url = new URL(request.url);
+  const viewerId = String(url.searchParams.get("userId") || "").trim();
+
+  const usersMap = await getUsersMap(env);
+  const threads = await getActiveThreads(env);
+  const viewer = usersMap[viewerId] ? normalizeUser(usersMap[viewerId]) : null;
+  const viewerTeam = new Set(viewer ? viewer.teamConnections : []);
+
+  const members = Object.values(usersMap)
+    .map((rawUser) => {
+      const u = normalizeUser(rawUser);
+      const avatar =
+        u.avatarUrl ||
+        (u.githubUsername ? `https://github.com/${encodeURIComponent(u.githubUsername)}.png` : "");
+
+      const activeThreadWithViewer = threads.find(
+        (t) =>
+          (t.ownerId === viewerId && t.workerId === u.userId) ||
+          (t.workerId === viewerId && t.ownerId === u.userId)
+      );
+
+      return {
+        userId: u.userId,
+        firstName: u.firstName || "Builder",
+        username: u.username || "",
+        displayHandle: u.username ? `@${u.username}` : u.firstName || "Builder",
+        avatarUrl: avatar,
+        points: u.points || 0,
+        streakDays: u.streakDays || 0,
+        joinedAt: u.joinedAt || 0,
+        isTeammate: viewerTeam.has(u.userId),
+        hasActiveTaskAlert: Boolean(
+          activeThreadWithViewer &&
+            (activeThreadWithViewer.status === "active" ||
+              activeThreadWithViewer.status === "ready_for_review" ||
+              activeThreadWithViewer.teamInviteStatus === "pending")
+        ),
+        activeThreadId: activeThreadWithViewer ? activeThreadWithViewer.id : "",
+      };
+    })
+    .sort((a, b) => {
+      if (a.hasActiveTaskAlert !== b.hasActiveTaskAlert) return a.hasActiveTaskAlert ? -1 : 1;
+      if (a.isTeammate !== b.isTeammate) return a.isTeammate ? -1 : 1;
+      return b.points - a.points || b.joinedAt - a.joinedAt;
+    });
+
+  return jsonResponse({
+    ok: true,
+    totalMembers: members.length,
+    members,
+  });
+}
+
+// 4. Shared Feed
 async function handleGetPosts(request, env) {
   const posts = await getActivePosts(env);
   const usersMap = await getUsersMap(env);
@@ -396,7 +496,7 @@ async function handleGetPosts(request, env) {
   });
 }
 
-// 4. Create Post
+// 5. Create Post
 async function handleCreatePost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -419,7 +519,421 @@ async function handleCreatePost(request, env) {
   return jsonResponse({ ok: true, post: result.post, user: result.user });
 }
 
-// 5. 7-Day Horizontal Block Check-In
+// 6. Get 3-Day Task Threads for User
+async function handleGetThreads(request, env) {
+  const url = new URL(request.url);
+  const userId = String(url.searchParams.get("userId") || "").trim();
+  if (!userId) return jsonResponse({ ok: false, error: "Missing userId" }, 400);
+
+  const threads = await getActiveThreads(env);
+  const mine = threads
+    .filter((t) => t.ownerId === userId || t.workerId === userId)
+    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+
+  const alertCount = mine.filter((t) => {
+    if (t.ownerId === userId && (t.status === "active" || t.status === "ready_for_review")) return true;
+    if (t.workerId === userId && t.teamInviteStatus === "pending") return true;
+    return false;
+  }).length;
+
+  return jsonResponse({
+    ok: true,
+    threads: mine,
+    alertCount,
+    threadTtlDays: 3,
+    teamHandshakeCost: TEAM_HANDSHAKE_COST_PTS,
+  });
+}
+
+// 7. Worker Accepts a Feed URL Task -> Auto-Sends "Hi" + Main Creator's Task Checklist & Notifies Creator
+async function handleAcceptTask(request, env) {
+  const body = await request.json();
+  const workerId = String(body.userId || "").trim();
+  const postId = String(body.postId || "").trim();
+  if (!workerId || !postId) return jsonResponse({ ok: false, error: "Missing userId or postId" }, 400);
+
+  const usersMap = await getUsersMap(env);
+  const worker = usersMap[workerId];
+  if (!worker) return jsonResponse({ ok: false, error: "User not registered" }, 404);
+  normalizeUser(worker);
+
+  const posts = await getActivePosts(env);
+  const post = posts.find((p) => p.id === postId);
+  if (!post) return jsonResponse({ ok: false, error: "Post not found or expired" }, 404);
+  if (post.authorId === workerId) {
+    return jsonResponse({ ok: false, error: "You cannot accept your own task" }, 400);
+  }
+
+  const threads = await getActiveThreads(env);
+  const existing = threads.find((t) => t.postId === postId && t.workerId === workerId);
+  if (existing) {
+    return jsonResponse({ ok: true, thread: existing, alreadyExisted: true });
+  }
+
+  const now = Date.now();
+  const workerName = worker.username ? `@${worker.username}` : worker.firstName;
+  const workerAvatar =
+    worker.avatarUrl ||
+    (worker.githubUsername ? `https://github.com/${encodeURIComponent(worker.githubUsername)}.png` : "");
+
+  const checklist = parseChecklistSteps(post.taskCriteria);
+
+  const thread = {
+    id: `thr_${now}_${workerId}`,
+    postId: post.id,
+    postUrl: post.url,
+    postPlatform: post.platform || post.hostname || "Link",
+    postFavicon: post.faviconUrl || "",
+    rewardPts: Number(post.taskRewardPts) || 2,
+    ownerId: post.authorId,
+    ownerName: post.authorName,
+    ownerAvatar: post.authorAvatar || "",
+    workerId,
+    workerName,
+    workerAvatar,
+    checklist,
+    status: "active",
+    teamInviteStatus: "none",
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: now + THREAD_TTL_MS,
+    messages: [
+      {
+        id: `m_${now}_1`,
+        senderId: workerId,
+        senderName: workerName,
+        kind: "auto_hi",
+        text: `Hi ${post.authorName}! I accepted your URL task (${post.url}) and I'm checking the live link now.`,
+        createdAt: now,
+      },
+      {
+        id: `m_${now}_2`,
+        senderId: post.authorId,
+        senderName: post.authorName,
+        kind: "checklist",
+        text: `Checklist to complete: ${checklist.map((c) => c.text).join(" • ")}`,
+        createdAt: now + 1,
+      },
+    ],
+  };
+
+  threads.unshift(thread);
+  await saveActiveThreads(env, threads);
+
+  const owner = usersMap[post.authorId];
+  const ownerChatId = (owner && owner.telegramChatId) || (/^\d+$/.test(post.authorId) ? post.authorId : "");
+  if (ownerChatId && ownerChatId !== workerId) {
+    await sendTelegramMessage(
+      env,
+      ownerChatId,
+      `🔔 ${workerName} accepted your URL task (${post.url})!\nOpen Employer99 Messages to track their checklist and Grant or Decline.`
+    );
+  }
+
+  return jsonResponse({ ok: true, thread });
+}
+
+// 8. Toggle Live Checklist Step inside Thread
+async function handleToggleChecklistItem(request, env) {
+  const body = await request.json();
+  const userId = String(body.userId || "").trim();
+  const threadId = String(body.threadId || "").trim();
+  const itemId = String(body.itemId || "").trim();
+
+  const threads = await getActiveThreads(env);
+  const thread = threads.find((t) => t.id === threadId);
+  if (!thread) return jsonResponse({ ok: false, error: "Message thread expired (3-day limit)" }, 404);
+  if (thread.workerId !== userId && thread.ownerId !== userId) {
+    return jsonResponse({ ok: false, error: "Not authorized" }, 403);
+  }
+
+  const item = (thread.checklist || []).find((c) => c.id === itemId);
+  if (!item) return jsonResponse({ ok: false, error: "Checklist item not found" }, 404);
+
+  item.done = !item.done;
+  const allDone = thread.checklist.every((c) => c.done);
+  if (allDone && thread.status === "active") {
+    thread.status = "ready_for_review";
+  } else if (!allDone && thread.status === "ready_for_review") {
+    thread.status = "active";
+  }
+
+  thread.updatedAt = Date.now();
+  await saveActiveThreads(env, threads);
+
+  return jsonResponse({ ok: true, thread });
+}
+
+// 9. Two-Way Reply & Slash Commands (/checklist, /done, /thank)
+async function handleThreadReply(request, env) {
+  const body = await request.json();
+  const userId = String(body.userId || "").trim();
+  const threadId = String(body.threadId || "").trim();
+  const rawText = String(body.text || "").trim();
+
+  if (!userId || !threadId || !rawText) {
+    return jsonResponse({ ok: false, error: "Missing reply text" }, 400);
+  }
+
+  const usersMap = await getUsersMap(env);
+  const sender = usersMap[userId];
+  if (!sender) return jsonResponse({ ok: false, error: "User not registered" }, 404);
+  normalizeUser(sender);
+
+  const threads = await getActiveThreads(env);
+  const thread = threads.find((t) => t.id === threadId);
+  if (!thread) return jsonResponse({ ok: false, error: "Conversation expired after 3-day period" }, 404);
+  if (thread.ownerId !== userId && thread.workerId !== userId) {
+    return jsonResponse({ ok: false, error: "Not part of this thread" }, 403);
+  }
+
+  const now = Date.now();
+  const senderName = sender.username ? `@${sender.username}` : sender.firstName;
+  let kind = "reply";
+  let formattedText = rawText.slice(0, 300);
+
+  if (rawText.toLowerCase().startsWith("/checklist")) {
+    const payload = rawText.slice("/checklist".length).trim();
+    if (!payload) {
+      return jsonResponse({ ok: false, error: "Usage: /checklist Open live demo, Test login, Share feedback" }, 400);
+    }
+    const newItems = parseChecklistSteps(payload);
+    thread.checklist = newItems;
+    kind = "checklist";
+    formattedText = `📋 Updated Checklist: ${newItems.map((i) => i.text).join(" • ")}`;
+  } else if (rawText.toLowerCase().startsWith("/done")) {
+    const note = rawText.slice("/done".length).trim();
+    (thread.checklist || []).forEach((c) => {
+      c.done = true;
+    });
+    if (thread.status === "active") {
+      thread.status = "ready_for_review";
+    }
+    kind = "done";
+    formattedText = note
+      ? `✅ Marked task complete: ${note}`
+      : "✅ Marked all checklist items complete — ready for URL creator to Grant!";
+  } else if (rawText.toLowerCase().startsWith("/thank")) {
+    const customMsg = rawText.slice("/thank".length).trim();
+    kind = "thank";
+    formattedText =
+      customMsg ||
+      `🙏 Thank you ${thread.workerName} for completing the task! Great work on the live check.`;
+  }
+
+  thread.messages.push({
+    id: `m_${now}_${userId}`,
+    senderId: userId,
+    senderName,
+    kind,
+    text: formattedText,
+    createdAt: now,
+  });
+  thread.updatedAt = now;
+
+  await saveActiveThreads(env, threads);
+  return jsonResponse({ ok: true, thread });
+}
+
+// 10. URL Creator Presses GRANT or DECLINE
+async function handleOwnerDecision(request, env) {
+  const body = await request.json();
+  const ownerId = String(body.userId || "").trim();
+  const threadId = String(body.threadId || "").trim();
+  const decision = String(body.decision || "").toLowerCase();
+
+  if (decision !== "grant" && decision !== "decline") {
+    return jsonResponse({ ok: false, error: "Decision must be grant or decline" }, 400);
+  }
+
+  const usersMap = await getUsersMap(env);
+  const owner = usersMap[ownerId];
+  if (!owner) return jsonResponse({ ok: false, error: "User not found" }, 404);
+  normalizeUser(owner);
+
+  const threads = await getActiveThreads(env);
+  const thread = threads.find((t) => t.id === threadId);
+  if (!thread) return jsonResponse({ ok: false, error: "Thread expired (3-day limit)" }, 404);
+  if (thread.ownerId !== ownerId) {
+    return jsonResponse({ ok: false, error: "Only the URL creator can Grant or Decline" }, 403);
+  }
+  if (thread.status === "granted" || thread.status === "declined") {
+    return jsonResponse({ ok: false, error: `Task already ${thread.status}` }, 400);
+  }
+
+  const worker = usersMap[thread.workerId];
+  const now = Date.now();
+  const rewardPts = Number(thread.rewardPts) || 2;
+
+  if (decision === "grant") {
+    thread.status = "granted";
+    if (worker) {
+      normalizeUser(worker);
+      worker.points = (worker.points || 0) + rewardPts;
+    }
+    const posts = await getActivePosts(env);
+    const post = posts.find((p) => p.id === thread.postId);
+    if (post) {
+      post.completedCount = (post.completedCount || 0) + 1;
+      await env.DB.put("posts", JSON.stringify(posts));
+    }
+
+    thread.messages.push({
+      id: `m_${now}_grant`,
+      senderId: ownerId,
+      senderName: thread.ownerName,
+      kind: "system",
+      text: `✅ ${thread.ownerName} GRANTED +${rewardPts} Pts to ${thread.workerName}! You can now send a Thank You & optional Team/Followers handshake invite.`,
+      createdAt: now,
+    });
+  } else {
+    thread.status = "declined";
+    if (worker) {
+      normalizeUser(worker);
+      worker.points = (worker.points || 0) + 1;
+    }
+    owner.points = (owner.points || 0) + 1;
+
+    thread.messages.push({
+      id: `m_${now}_decline`,
+      senderId: ownerId,
+      senderName: thread.ownerName,
+      kind: "system",
+      text: `ℹ️ ${thread.ownerName} declined full task payout (+1 Pt smooth participation credit handed to both users).`,
+      createdAt: now,
+    });
+  }
+
+  thread.updatedAt = now;
+  await saveUsersMap(env, usersMap);
+  await saveActiveThreads(env, threads);
+
+  return jsonResponse({ ok: true, thread, user: owner });
+}
+
+// 11. Creator Sends Thank You + Optional Team / Followers Handshake Invite (after Grant)
+async function handleTeamInvite(request, env) {
+  const body = await request.json();
+  const ownerId = String(body.userId || "").trim();
+  const threadId = String(body.threadId || "").trim();
+  const customThankYou = String(body.thankYouText || "").trim();
+
+  const usersMap = await getUsersMap(env);
+  const owner = usersMap[ownerId];
+  if (!owner) return jsonResponse({ ok: false, error: "User not found" }, 404);
+  normalizeUser(owner);
+
+  if ((owner.points || 0) < TEAM_HANDSHAKE_COST_PTS) {
+    return jsonResponse({
+      ok: false,
+      error: `Need ${TEAM_HANDSHAKE_COST_PTS} Pts to send a Team / Followers Handshake invite`,
+    }, 400);
+  }
+
+  const threads = await getActiveThreads(env);
+  const thread = threads.find((t) => t.id === threadId);
+  if (!thread) return jsonResponse({ ok: false, error: "Thread expired" }, 404);
+  if (thread.ownerId !== ownerId) return jsonResponse({ ok: false, error: "Unauthorized" }, 403);
+  if (thread.status !== "granted") {
+    return jsonResponse({ ok: false, error: "Grant the completed task before sending a team invite" }, 400);
+  }
+
+  owner.points -= TEAM_HANDSHAKE_COST_PTS;
+  thread.teamInviteStatus = "pending";
+
+  const now = Date.now();
+  const msgText =
+    customThankYou ||
+    `🙏 Thank you ${thread.workerName} for the awesome work! Would you like to join my Team / Followers list for recurring builds? (Optional Handshake — -${TEAM_HANDSHAKE_COST_PTS} Pts creator stake)`;
+
+  thread.messages.push({
+    id: `m_${now}_invite`,
+    senderId: ownerId,
+    senderName: thread.ownerName,
+    kind: "team_invite",
+    text: msgText,
+    createdAt: now,
+  });
+  thread.updatedAt = now;
+
+  await saveUsersMap(env, usersMap);
+  await saveActiveThreads(env, threads);
+
+  return jsonResponse({ ok: true, thread, user: owner });
+}
+
+// 12. Worker Accepts or Declines the Optional Team / Followers Handshake
+async function handleTeamRespond(request, env) {
+  const body = await request.json();
+  const workerId = String(body.userId || "").trim();
+  const threadId = String(body.threadId || "").trim();
+  const responseChoice = String(body.choice || "").toLowerCase();
+
+  if (responseChoice !== "accept" && responseChoice !== "decline") {
+    return jsonResponse({ ok: false, error: "Choice must be accept or decline" }, 400);
+  }
+
+  const usersMap = await getUsersMap(env);
+  const worker = usersMap[workerId];
+  if (!worker) return jsonResponse({ ok: false, error: "User not found" }, 404);
+  normalizeUser(worker);
+
+  const threads = await getActiveThreads(env);
+  const thread = threads.find((t) => t.id === threadId);
+  if (!thread) return jsonResponse({ ok: false, error: "Thread expired" }, 404);
+  if (thread.workerId !== workerId) return jsonResponse({ ok: false, error: "Unauthorized" }, 403);
+
+  const owner = usersMap[thread.ownerId];
+  const now = Date.now();
+
+  if (responseChoice === "accept") {
+    thread.teamInviteStatus = "accepted";
+    if (!worker.teamConnections.includes(thread.ownerId)) {
+      worker.teamConnections.push(thread.ownerId);
+    }
+    if (owner) {
+      normalizeUser(owner);
+      if (!owner.teamConnections.includes(workerId)) {
+        owner.teamConnections.push(workerId);
+      }
+      owner.points = (owner.points || 0) + 1;
+    }
+    worker.points = (worker.points || 0) + 1;
+
+    thread.messages.push({
+      id: `m_${now}_hs_yes`,
+      senderId: workerId,
+      senderName: thread.workerName,
+      kind: "handshake",
+      text: `🤝 Handshake Complete! ${thread.workerName} & ${thread.ownerName} are now Team / Followers (+1 Pt bond bonus each).`,
+      createdAt: now,
+    });
+  } else {
+    thread.teamInviteStatus = "declined";
+    if (owner) {
+      normalizeUser(owner);
+      owner.points = (owner.points || 0) + 1;
+    }
+    worker.points = (worker.points || 0) + 1;
+
+    thread.messages.push({
+      id: `m_${now}_hs_no`,
+      senderId: workerId,
+      senderName: thread.workerName,
+      kind: "handshake",
+      text: `✨ Team invite declined smoothly — +1 Pt handed to both ${thread.ownerName} and ${thread.workerName}.`,
+      createdAt: now,
+    });
+  }
+
+  thread.updatedAt = now;
+  await saveUsersMap(env, usersMap);
+  await saveActiveThreads(env, threads);
+
+  return jsonResponse({ ok: true, thread, user: worker });
+}
+
+// 13. 7-Day Streak Check-In
 async function handleCheckin(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -449,17 +963,10 @@ async function handleCheckin(request, env) {
 
   await saveUsersMap(env, usersMap);
 
-  return jsonResponse({
-    ok: true,
-    dayNumber: nextDay,
-    isSeventhDay,
-    wasSkipped,
-    awarded,
-    user,
-  });
+  return jsonResponse({ ok: true, dayNumber: nextDay, isSeventhDay, wasSkipped, awarded, user });
 }
 
-// 6. Server-Verified Rewarded Ad Claim
+// 14. Rewarded Ad
 async function handleRewardAd(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -500,7 +1007,7 @@ async function handleRewardAd(request, env) {
   });
 }
 
-// 7. Tiered Booster Plans -> Fire Hot-Trending State
+// 15. Boost Post
 async function handleBoost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -532,153 +1039,26 @@ async function handleBoost(request, env) {
   return jsonResponse({ ok: true, plan, user, post });
 }
 
-// 8. Get Task Activity & Auto-Approved Logs for User
-async function handleGetMessages(request, env) {
-  const url = new URL(request.url);
-  const userId = String(url.searchParams.get("userId") || "").trim();
-  if (!userId) return jsonResponse({ ok: false, error: "Missing userId" }, 400);
-
-  const all = await getMessagesList(env);
-  const relevant = all.filter((m) => m.senderId === userId || m.ownerId === userId);
-  const recentOwnerAlerts = relevant.filter(
-    (m) => m.ownerId === userId && Date.now() - m.createdAt < 24 * 60 * 60 * 1000
-  ).length;
-
-  return jsonResponse({
-    ok: true,
-    messages: relevant,
-    unreadCount: recentOwnerAlerts,
-    messageCost: MESSAGE_COST_PTS,
-  });
-}
-
-// 9. Automatic URL Task Verification & Instant Cloudflare KV Point Payout
-// Validates: (1) user has >= 1 Pt message credit, (2) user opened the post's URL first,
-// (3) valid proof note provided, (4) no duplicate claim on the same post.
-// Immediately approves in Cloudflare KV, awards task points, and logs the activity!
-async function handleAutoVerifyTaskMessage(request, env) {
-  const body = await request.json();
-  const senderId = String(body.userId || "").trim();
-  const postId = String(body.postId || "").trim();
-  const note = String(body.note || "").trim();
-  const openedAt = Number(body.openedAt || 0);
-
-  if (!senderId || !postId) {
-    return jsonResponse({ ok: false, error: "Missing userId or postId" }, 400);
-  }
-  if (!openedAt || Date.now() - openedAt < MIN_URL_VISIT_MS) {
-    return jsonResponse({
-      ok: false,
-      error: "Open the project URL first and complete the task before claiming points!",
-    }, 400);
-  }
-  if (note.length < 6) {
-    return jsonResponse({ ok: false, error: "Add a short completion note (at least 6 characters)" }, 400);
-  }
-
-  const usersMap = await getUsersMap(env);
-  const sender = usersMap[senderId];
-  if (!sender) return jsonResponse({ ok: false, error: "User not registered" }, 404);
-  normalizeUser(sender);
-
-  if ((sender.points || 0) < MESSAGE_COST_PTS) {
-    return jsonResponse({
-      ok: false,
-      error: `You need at least ${MESSAGE_COST_PTS} Pt to run a URL task verification. Earn points via Check-In or Ads!`,
-    }, 400);
-  }
-
-  const posts = await getActivePosts(env);
-  const post = posts.find((p) => p.id === postId);
-  if (!post) return jsonResponse({ ok: false, error: "Post not found or expired" }, 404);
-  if (post.authorId === senderId) {
-    return jsonResponse({ ok: false, error: "You cannot claim points on your own URL post" }, 400);
-  }
-
-  const messages = await getMessagesList(env);
-  const alreadyCompleted = messages.find((m) => m.postId === postId && m.senderId === senderId);
-  if (alreadyCompleted) {
-    return jsonResponse({
-      ok: false,
-      error: "You already completed and received points for this URL task!",
-    }, 400);
-  }
-
-  // Automatic Cloudflare approval: grant task reward points immediately
-  const rewardPts = Number(post.taskRewardPts) || 2;
-  sender.points = (sender.points || 0) + rewardPts;
-  post.completedCount = (post.completedCount || 0) + 1;
-
-  const senderLabel = sender.username ? `@${sender.username}` : sender.firstName;
-  const now = Date.now();
-  const autoApprovedRecord = {
-    id: `msg_${now}_${senderId}`,
-    postId: post.id,
-    postUrl: post.url,
-    postPlatform: post.platform || post.hostname || "Link",
-    taskCriteria: post.taskCriteria || "URL task completed",
-    rewardPts,
-    ownerId: post.authorId,
-    ownerName: post.authorName,
-    senderId,
-    senderName: senderLabel,
-    note: note.slice(0, 240),
-    status: "auto-approved",
-    createdAt: now,
-    reviewedAt: now,
-  };
-
-  messages.unshift(autoApprovedRecord);
-  await saveUsersMap(env, usersMap);
-  await env.DB.put("posts", JSON.stringify(posts));
-  await saveMessagesList(env, messages);
-
-  // Send automatic confirmation in Telegram Bot to the Post Owner (informational only, no manual approval needed)
-  const owner = usersMap[post.authorId];
-  const ownerChatId = (owner && owner.telegramChatId) || (/^\d+$/.test(post.authorId) ? post.authorId : "");
-  if (ownerChatId && ownerChatId !== senderId) {
-    const botAlert =
-      `🤖 You got a bot message from ${senderLabel}!
-` +
-      `🔗 URL completed: ${post.url}
-` +
-      `✅ Auto-approved in Cloudflare (+${rewardPts} Pts granted)
-` +
-      `💬 Note: "${autoApprovedRecord.note}"`;
-    await sendTelegramMessage(env, ownerChatId, botAlert);
-  }
-
-  return jsonResponse({
-    ok: true,
-    awarded: rewardPts,
-    message: autoApprovedRecord,
-    user: sender,
-  });
-}
-
-// 10. Health & Diagnostics
+// 16. Status
 async function handleStatus(request, env) {
   const usersMap = await getUsersMap(env);
   const posts = await getActivePosts(env);
-  const messages = await getMessagesList(env);
+  const threads = await getActiveThreads(env);
   const activeAuthors = new Set(posts.map((p) => p.authorId));
 
   return jsonResponse({
     ok: true,
-    version: "v23",
-    autoApproveEnabled: true,
+    version: "v24",
     kvConnected: Boolean(env.DB),
-    botTokenConfigured: Boolean(env.BOT_TOKEN),
     totalMembers: Object.keys(usersMap).length,
     activePostsCount: posts.length,
-    completedTasksCount: messages.length,
+    activeThreadsCount: threads.length,
     creatorSlotsUsed: activeAuthors.size,
     creatorSlotsMax: MAX_POSTING_USERS,
-    canNewCreatorPost: activeAuthors.size < MAX_POSTING_USERS,
   });
 }
 
-// 11. Telegram Bot Webhook
+// 17. Telegram Webhook
 async function handleTelegramWebhook(request, env) {
   const update = await request.json();
   const msg = update.message;
@@ -701,6 +1081,7 @@ async function handleTelegramWebhook(request, env) {
       points: 10,
       streakDays: 0,
       checkedDates: [],
+      teamConnections: [],
       joinedAt: Date.now(),
       lastCheckinDate: "",
       lastPostAt: 0,
@@ -718,7 +1099,7 @@ async function handleTelegramWebhook(request, env) {
     await sendTelegramMessage(
       env,
       chatId,
-      "Welcome to Employer99! Open the Mini App (or web link) to share project URLs, complete URL tasks for instant auto-approved points, or boost posts to Hot Trending 🔥."
+      "Welcome to Employer99! Open the Mini App to browse the live Feed, accept URL tasks, collaborate via 3-day task chats, and build your team."
     );
     return jsonResponse({ ok: true });
   }
@@ -728,7 +1109,7 @@ async function handleTelegramWebhook(request, env) {
     await sendTelegramMessage(
       env,
       chatId,
-      "To publish a project card, send at least 15 characters describing your build along with a valid URL (e.g. https://github.com/user/repo)."
+      "To publish a project card, send at least 15 characters describing your build along with a valid URL."
     );
     return jsonResponse({ ok: true });
   }
@@ -740,7 +1121,7 @@ async function handleTelegramWebhook(request, env) {
     return jsonResponse({ ok: true });
   }
 
-  await sendTelegramMessage(env, chatId, "✅ Published to Employer99! Open the app to view or boost your card.");
+  await sendTelegramMessage(env, chatId, "✅ Published to Employer99!");
   return jsonResponse({ ok: true });
 }
 
