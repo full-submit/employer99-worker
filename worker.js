@@ -1,11 +1,13 @@
-// worker_v26.js — Employer99 Cloudflare Worker
+// worker_v27.js — Employer99 Cloudflare Worker
 // Features:
-// - Red, Green & Blue Clans System (/clan/join, /clan/stats) + Community Reward Pool Share
+// - Auto-Routed Red (Entry: 1-2 tasks, 0.25x), Green (Good: 3-4 tasks, 0.50x), Blue (Excellent: 5/5 tasks, 1.00x) Prize Pool
+// - Removed manual team/clan selection; pool tier is determined automatically by task completion count
+// - Boost Slots & Perks Inventory (/perks, /perks/buy, /perks/equip, /perks/unlock-slot) adding % share weight
 // - Bot & Mini App Opens/Views Counter (/status)
 // - 3-Day Expiring Task Chat Threads (Auto-"Hi" + Task Checklist on Accept, Interactive Checklists, Two-Way User Replies)
-// - Task Owner Grant / Decline Controls + Optional Team / Followers Handshake Invite
+// - Task Owner Grant / Decline Controls
 // - Global Members Registry (/members) Sorted by Tasks Accepted, Per-User Post Count (e.g. 3/5), Blue & Red Bell Alerts
-// - Live URL Favicon & Domain Metadata Extraction, 7-Day Streak Check-In, Rewarded Ads, Tiered Boosters, 25-Member Milestone Ticker
+// - Live URL Favicon & Domain Metadata Extraction, 7-Day Streak Check-In, Rewarded Ads, Tiered Post Boosters, 25-Member Milestone Ticker
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -22,12 +24,53 @@ const MAX_DAILY_ADS = 3;
 const AD_COOLDOWN_MS = 60 * 1000;
 const MILESTONE_STEP = 25;
 const MAX_AVATAR_BYTES = 180 * 1024;
-const TEAM_HANDSHAKE_COST_PTS = 2;
+const MAX_BOOST_SLOTS = 3;
+const SLOT_UNLOCK_COST_PTS = 15;
 
-const CLANS = {
-  red: { id: "red", name: "Red Forge", color: "#ef4444", badge: "🔴 Red" },
-  green: { id: "green", name: "Green Pulse", color: "#22c55e", badge: "🟢 Green" },
-  blue: { id: "blue", name: "Blue Wave", color: "#3b82f6", badge: "🔵 Blue" },
+const POOLS = {
+  red: { id: "red", name: "Red Pool (Entry)", tasksMin: 1, tasksMax: 2, baseWeight: 0.25, badge: "🔴 Red" },
+  green: { id: "green", name: "Green Pool (Good)", tasksMin: 3, tasksMax: 4, baseWeight: 0.50, badge: "🟢 Green" },
+  blue: { id: "blue", name: "Blue Pool (Excellent)", tasksMin: 5, tasksMax: 5, baseWeight: 1.00, badge: "🔵 Blue" },
+};
+
+const PERK_SHOP = {
+  minor_10: {
+    id: "minor_10",
+    name: "Minor Share Boost",
+    bonus: 0.10,
+    bonusPct: 10,
+    cost: 4,
+    durationCycles: 1,
+    description: "+10% share weight bonus on your active pool share.",
+  },
+  pro_25: {
+    id: "pro_25",
+    name: "Pro Share Boost",
+    bonus: 0.25,
+    bonusPct: 25,
+    cost: 9,
+    durationCycles: 1,
+    description: "+25% share weight bonus on your active pool share.",
+  },
+  mega_50: {
+    id: "mega_50",
+    name: "Mega Share Boost",
+    bonus: 0.50,
+    bonusPct: 50,
+    cost: 16,
+    durationCycles: 1,
+    description: "+50% share weight bonus on your active pool share.",
+  },
+  tier_shield: {
+    id: "tier_shield",
+    name: "Tier Shield",
+    bonus: 0.0,
+    bonusPct: 0,
+    virtualTasks: 1,
+    cost: 7,
+    durationCycles: 1,
+    description: "Adds +1 virtual task toward Green/Blue pool routing if 1 task is missed.",
+  },
 };
 
 const BOOST_PLANS = {
@@ -55,11 +98,20 @@ export default {
       if (path === "/profile" && request.method === "POST") {
         return await handleUpdateProfile(request, env);
       }
-      if (path === "/clan/join" && request.method === "POST") {
-        return await handleJoinClan(request, env);
+      if (path === "/pool/stats" && request.method === "GET") {
+        return await handlePoolStats(request, env);
       }
-      if (path === "/clan/stats" && request.method === "GET") {
-        return await handleClanStats(request, env);
+      if (path === "/perks" && request.method === "GET") {
+        return await handleGetPerksState(request, env);
+      }
+      if (path === "/perks/buy" && request.method === "POST") {
+        return await handleBuyPerk(request, env);
+      }
+      if (path === "/perks/equip" && request.method === "POST") {
+        return await handleEquipPerk(request, env);
+      }
+      if (path === "/perks/unlock-slot" && request.method === "POST") {
+        return await handleUnlockBoostSlot(request, env);
       }
       if (path === "/members" && request.method === "GET") {
         return await handleGetMembers(request, env);
@@ -94,17 +146,11 @@ export default {
       if (path === "/threads/decision" && request.method === "POST") {
         return await handleOwnerDecision(request, env);
       }
-      if (path === "/threads/team-invite" && request.method === "POST") {
-        return await handleTeamInvite(request, env);
-      }
-      if (path === "/threads/team-respond" && request.method === "POST") {
-        return await handleTeamRespond(request, env);
-      }
       if (path === "/status" && request.method === "GET") {
         return await handleStatus(request, env);
       }
 
-      return jsonResponse({ ok: true, service: "employer99-worker", version: "v26" });
+      return jsonResponse({ ok: true, service: "employer99-worker", version: "v27" });
     } catch (err) {
       return jsonResponse({ ok: false, error: err.message || "Server error" }, 500);
     }
@@ -143,7 +189,6 @@ async function recordAppView(env, source = "miniapp") {
   stats.dailyViews = stats.dailyViews || {};
   stats.dailyViews[today] = (stats.dailyViews[today] || 0) + 1;
 
-  // Keep only last 14 days of daily breakdown
   const keys = Object.keys(stats.dailyViews).sort();
   if (keys.length > 14) {
     for (const k of keys.slice(0, keys.length - 14)) {
@@ -156,66 +201,143 @@ async function recordAppView(env, source = "miniapp") {
 
 async function getPoolState(env) {
   return (
-    (await env.DB.get("clan_pool", "json")) || {
-      totalPoolPts: 50, // Seed community reward pool; grows as ads, boosts, and tasks run
+    (await env.DB.get("prize_pool", "json")) || {
+      totalPoolPts: 60,
       contributionsCount: 0,
     }
   );
 }
 
-async function addToClanPool(env, pts) {
+async function addToPrizePool(env, pts) {
   const amount = Math.max(0, Number(pts) || 0);
   if (!amount) return;
   const pool = await getPoolState(env);
   pool.totalPoolPts = Number(((pool.totalPoolPts || 0) + amount).toFixed(2));
   pool.contributionsCount = (pool.contributionsCount || 0) + 1;
-  await env.DB.put("clan_pool", JSON.stringify(pool));
+  await env.DB.put("prize_pool", JSON.stringify(pool));
 }
 
-function computeClanSummary(usersMap, poolState, viewerUser) {
-  const clanTotals = {
-    red: { ...CLANS.red, members: 0, points: 0, tasksCompleted: 0, sharePct: 0, estPoolPts: 0 },
-    green: { ...CLANS.green, members: 0, points: 0, tasksCompleted: 0, sharePct: 0, estPoolPts: 0 },
-    blue: { ...CLANS.blue, members: 0, points: 0, tasksCompleted: 0, sharePct: 0, estPoolPts: 0 },
-  };
+function normalizeUser(user) {
+  if (typeof user.streakDays !== "number") user.streakDays = 0;
+  if (typeof user.tasksAcceptedCount !== "number") user.tasksAcceptedCount = 0;
+  if (typeof user.tasksCompletedCount !== "number") user.tasksCompletedCount = 0;
+  if (typeof user.cycleTasksCompleted !== "number") user.cycleTasksCompleted = 0;
+  if (typeof user.unlockedSlots !== "number" || user.unlockedSlots < 1) user.unlockedSlots = 1;
+  user.unlockedSlots = Math.min(MAX_BOOST_SLOTS, user.unlockedSlots);
+  if (!Array.isArray(user.inventory)) user.inventory = [];
+  if (!Array.isArray(user.equippedSlots)) user.equippedSlots = [];
+  user.equippedSlots = user.equippedSlots.slice(0, user.unlockedSlots);
+  if (!Array.isArray(user.checkedDates)) user.checkedDates = [];
+  if (!user.avatarUrl) user.avatarUrl = "";
+  if (!user.githubUsername) user.githubUsername = "";
+  if (!user.authSource) user.authSource = "telegram";
+  if (typeof user.telegramChatId !== "string" && typeof user.telegramChatId !== "number") {
+    user.telegramChatId = "";
+  }
+  return user;
+}
 
-  let totalClanPoints = 0;
-  for (const raw of Object.values(usersMap)) {
-    const u = normalizeUser(raw);
-    if (u.clan && clanTotals[u.clan]) {
-      clanTotals[u.clan].members += 1;
-      clanTotals[u.clan].points += u.points || 0;
-      clanTotals[u.clan].tasksCompleted += u.tasksCompletedCount || 0;
-      totalClanPoints += u.points || 0;
+function calculateUserShareBreakdown(rawUser) {
+  const u = normalizeUser({ ...rawUser });
+  const activeSlotIds = (u.equippedSlots || []).slice(0, u.unlockedSlots || 1);
+
+  let totalBoostBonus = 0;
+  let shieldVirtualTasks = 0;
+  const equippedPerks = [];
+
+  for (const instanceId of activeSlotIds) {
+    if (!instanceId) continue;
+    const item = u.inventory.find((inv) => inv.instanceId === instanceId);
+    if (item) {
+      totalBoostBonus += Number(item.bonus) || 0;
+      shieldVirtualTasks += Number(item.virtualTasks) || 0;
+      equippedPerks.push(item);
     }
   }
 
-  const poolTotal = poolState.totalPoolPts || 50;
-  for (const key of ["red", "green", "blue"]) {
-    const share = totalClanPoints > 0 ? clanTotals[key].points / totalClanPoints : 1 / 3;
-    clanTotals[key].sharePct = Math.round(share * 100);
-    clanTotals[key].estPoolPts = Number((poolTotal * share).toFixed(1));
+  const rawTasks = Math.max(0, Number(u.cycleTasksCompleted) || 0);
+  const effectiveTasks = Math.min(5, rawTasks + (rawTasks > 0 ? shieldVirtualTasks : 0));
+
+  let tierKey = "none";
+  let tierLabel = "Unranked (0/5 tasks)";
+  let baseWeight = 0;
+
+  if (effectiveTasks >= 5) {
+    tierKey = "blue";
+    tierLabel = POOLS.blue.name;
+    baseWeight = POOLS.blue.baseWeight; // 1.00 full share
+  } else if (effectiveTasks >= 3) {
+    tierKey = "green";
+    tierLabel = POOLS.green.name;
+    baseWeight = POOLS.green.baseWeight; // 0.50 half share
+  } else if (effectiveTasks >= 1) {
+    tierKey = "red";
+    tierLabel = POOLS.red.name;
+    baseWeight = POOLS.red.baseWeight; // 0.25 smaller share
   }
 
+  const finalShare = baseWeight > 0 ? Number((baseWeight * (1 + totalBoostBonus)).toFixed(4)) : 0;
+
+  return {
+    userId: u.userId,
+    rawTasks,
+    effectiveTasks,
+    tierKey,
+    tierLabel,
+    baseWeight,
+    totalBoostBonus: Number(totalBoostBonus.toFixed(4)),
+    totalBoostPct: Math.round(totalBoostBonus * 100),
+    finalShare,
+    equippedPerks,
+  };
+}
+
+function computePoolSummary(usersMap, poolState, viewerUser) {
+  const poolTotal = Number(poolState.totalPoolPts) || 60;
+  const breakdowns = Object.values(usersMap).map((raw) => calculateUserShareBreakdown(raw));
+  const totalSystemShares = breakdowns.reduce((acc, b) => acc + b.finalShare, 0);
+
+  const poolBuckets = {
+    red: { ...POOLS.red, members: 0, totalShares: 0, estPoolPts: 0 },
+    green: { ...POOLS.green, members: 0, totalShares: 0, estPoolPts: 0 },
+    blue: { ...POOLS.blue, members: 0, totalShares: 0, estPoolPts: 0 },
+  };
+
+  for (const b of breakdowns) {
+    if (b.tierKey !== "none" && poolBuckets[b.tierKey]) {
+      poolBuckets[b.tierKey].members += 1;
+      poolBuckets[b.tierKey].totalShares = Number(
+        (poolBuckets[b.tierKey].totalShares + b.finalShare).toFixed(4)
+      );
+    }
+  }
+
+  for (const key of ["red", "green", "blue"]) {
+    const bucket = poolBuckets[key];
+    bucket.estPoolPts =
+      totalSystemShares > 0
+        ? Number(((bucket.totalShares / totalSystemShares) * poolTotal).toFixed(2))
+        : 0;
+  }
+
+  let viewerShare = null;
   let viewerSharePct = 0;
   let viewerEstPayout = 0;
-  if (viewerUser && viewerUser.clan && clanTotals[viewerUser.clan]) {
-    const myClan = clanTotals[viewerUser.clan];
-    const memberShareInClan =
-      myClan.points > 0
-        ? (viewerUser.points || 0) / myClan.points
-        : myClan.members > 0
-          ? 1 / myClan.members
-          : 0;
-    viewerSharePct = Number(((myClan.sharePct / 100) * memberShareInClan * 100).toFixed(1));
-    viewerEstPayout = Number((myClan.estPoolPts * memberShareInClan).toFixed(2));
+
+  if (viewerUser) {
+    viewerShare = calculateUserShareBreakdown(viewerUser);
+    const denom = totalSystemShares > 0 ? totalSystemShares : viewerShare.finalShare;
+    if (denom > 0 && viewerShare.finalShare > 0) {
+      viewerSharePct = Number(((viewerShare.finalShare / denom) * 100).toFixed(2));
+      viewerEstPayout = Number(((viewerShare.finalShare / denom) * poolTotal).toFixed(2));
+    }
   }
 
   return {
     poolTotalPts: poolTotal,
-    totalClanPoints,
-    clans: clanTotals,
-    viewerClan: viewerUser ? viewerUser.clan || "" : "",
+    totalSystemShares: Number(totalSystemShares.toFixed(4)),
+    pools: poolBuckets,
+    viewerShare,
     viewerSharePct,
     viewerEstPayout,
   };
@@ -263,11 +385,11 @@ function buildMilestoneInfo(memberCount) {
   const currentMilestone = Math.floor(memberCount / MILESTONE_STEP) * MILESTONE_STEP;
   const nextMilestone = currentMilestone + MILESTONE_STEP;
 
-  let headline = `Employer99 Community: ${memberCount} active builders! Next milestone at ${nextMilestone} members — Clan Stack Pool unlocks as community grows.`;
+  let headline = `Employer99 Community: ${memberCount} active builders! Complete tasks (1-2 Red, 3-4 Green, 5/5 Blue) & equip Boost Slots to grow your share.`;
   if (memberCount >= 100 && currentMilestone >= 100) {
-    headline = `🎉 Milestone Complete: ${currentMilestone}+ members qualified on Employer99! Clan Stack Pool active — keep building & earning!`;
+    headline = `🎉 Milestone Complete: ${currentMilestone}+ members qualified on Employer99! Red / Green / Blue Prize Pool active!`;
   } else if (currentMilestone >= 25) {
-    headline = `🚀 Milestone Complete: ${currentMilestone} members reached on Employer99! (${memberCount}/100 toward major unlock) — Clan Stack Pool growing!`;
+    headline = `🚀 Milestone Complete: ${currentMilestone} members reached on Employer99! (${memberCount}/100 toward major unlock) — Prize Pool growing!`;
   }
 
   return { memberCount, currentMilestone, nextMilestone, headline };
@@ -312,22 +434,6 @@ async function saveActiveThreads(env, threads) {
   await env.DB.put("task_threads", JSON.stringify(valid));
 }
 
-function normalizeUser(user) {
-  if (typeof user.streakDays !== "number") user.streakDays = 0;
-  if (typeof user.tasksAcceptedCount !== "number") user.tasksAcceptedCount = 0;
-  if (typeof user.tasksCompletedCount !== "number") user.tasksCompletedCount = 0;
-  if (!Array.isArray(user.checkedDates)) user.checkedDates = [];
-  if (!Array.isArray(user.teamConnections)) user.teamConnections = [];
-  if (!user.avatarUrl) user.avatarUrl = "";
-  if (!user.githubUsername) user.githubUsername = "";
-  if (!user.authSource) user.authSource = "telegram";
-  if (!user.clan || !CLANS[user.clan]) user.clan = "";
-  if (typeof user.telegramChatId !== "string" && typeof user.telegramChatId !== "number") {
-    user.telegramChatId = "";
-  }
-  return user;
-}
-
 function evaluateStreakOnLogin(user) {
   normalizeUser(user);
   const today = todayUTC();
@@ -351,8 +457,7 @@ function parseChecklistSteps(rawChecklist) {
     ];
   }
   const parts = str
-    .split(/
-|,|;|\|/)
+    .split(/\n|,|;|\|/)
     .map((s) => s.replace(/^[-*•\d.)\s]+/, "").trim())
     .filter(Boolean)
     .slice(0, 6);
@@ -407,12 +512,14 @@ async function publishPostForUser(env, usersMap, userId, description, rawUrl, ta
     .trim()
     .slice(0, 220);
 
+  const shareInfo = calculateUserShareBreakdown(user);
+
   const newPost = {
     id: `post_${now}_${userId}`,
     authorId: userId,
     authorName: user.username ? `@${user.username}` : user.firstName,
     authorAvatar: resolvedAvatar,
-    authorClan: user.clan || "",
+    authorPoolTier: shareInfo.tierKey,
     description: cleanDesc,
     url: linkMeta.url,
     hostname: linkMeta.hostname,
@@ -459,14 +566,16 @@ async function handleLogin(request, env) {
       avatarUrl: body.photoUrl || "",
       githubUsername: "",
       authSource,
-      clan: "",
       telegramChatId: !userId.startsWith("web_") && /^\d+$/.test(userId) ? userId : "",
-      points: 10,
+      points: 12,
       streakDays: 0,
       tasksAcceptedCount: 0,
       tasksCompletedCount: 0,
+      cycleTasksCompleted: 0,
+      unlockedSlots: 1,
+      inventory: [],
+      equippedSlots: [],
       checkedDates: [],
-      teamConnections: [],
       joinedAt: now,
       lastCheckinDate: "",
       lastPostAt: 0,
@@ -491,70 +600,182 @@ async function handleLogin(request, env) {
 
   const memberCount = Object.keys(usersMap).length;
   const poolState = await getPoolState(env);
-  const clanSummary = computeClanSummary(usersMap, poolState, usersMap[userId]);
+  const poolSummary = computePoolSummary(usersMap, poolState, usersMap[userId]);
 
   return jsonResponse({
     ok: true,
     isNewUser,
     streakStatus,
     user: usersMap[userId],
-    clanSummary,
+    poolSummary,
     metrics,
     milestone: buildMilestoneInfo(memberCount),
   });
 }
 
-// 2. Join or Switch Clan (Red / Green / Blue)
-async function handleJoinClan(request, env) {
+// 2. Auto-Routed Pool Stats (Red / Green / Blue by Engagement)
+async function handlePoolStats(request, env) {
+  const url = new URL(request.url);
+  const viewerId = String(url.searchParams.get("userId") || "").trim();
+  const usersMap = await getUsersMap(env);
+  const poolState = await getPoolState(env);
+  const viewer = usersMap[viewerId] ? normalizeUser(usersMap[viewerId]) : null;
+  const poolSummary = computePoolSummary(usersMap, poolState, viewer);
+
+  return jsonResponse({
+    ok: true,
+    poolSummary,
+  });
+}
+
+// 3. Perks & Boost Slots State
+async function handleGetPerksState(request, env) {
+  const url = new URL(request.url);
+  const userId = String(url.searchParams.get("userId") || "").trim();
+  const usersMap = await getUsersMap(env);
+  const user = usersMap[userId] ? normalizeUser(usersMap[userId]) : null;
+
+  return jsonResponse({
+    ok: true,
+    shop: Object.values(PERK_SHOP),
+    maxSlots: MAX_BOOST_SLOTS,
+    slotUnlockCostPts: SLOT_UNLOCK_COST_PTS,
+    user: user || null,
+    shareBreakdown: user ? calculateUserShareBreakdown(user) : null,
+  });
+}
+
+// 4. Buy Perk into Inventory
+async function handleBuyPerk(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
-  const clanKey = String(body.clan || "").toLowerCase().trim();
+  const perkId = String(body.perkId || "").trim();
+  const autoEquip = Boolean(body.autoEquip);
 
-  if (!userId || !CLANS[clanKey]) {
-    return jsonResponse({ ok: false, error: "Choose red, green, or blue clan" }, 400);
-  }
+  const perkDef = PERK_SHOP[perkId];
+  if (!perkDef) return jsonResponse({ ok: false, error: "Unknown perk" }, 400);
 
   const usersMap = await getUsersMap(env);
   const user = usersMap[userId];
   if (!user) return jsonResponse({ ok: false, error: "User not registered" }, 404);
   normalizeUser(user);
 
-  const isFirstPick = !user.clan;
-  user.clan = clanKey;
-  if (isFirstPick) {
-    user.points = (user.points || 0) + 2; // Welcome clan bonus
-    await addToClanPool(env, 1);
+  if ((user.points || 0) < perkDef.cost) {
+    return jsonResponse({ ok: false, error: `Need ${perkDef.cost} Pts for ${perkDef.name}` }, 400);
+  }
+
+  user.points -= perkDef.cost;
+  const instanceId = `perk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const invItem = {
+    instanceId,
+    perkId: perkDef.id,
+    name: perkDef.name,
+    bonus: perkDef.bonus,
+    bonusPct: perkDef.bonusPct,
+    virtualTasks: perkDef.virtualTasks || 0,
+    durationCycles: perkDef.durationCycles || 1,
+    description: perkDef.description,
+  };
+
+  user.inventory.push(invItem);
+
+  if (autoEquip) {
+    const emptyIdx = Array.from({ length: user.unlockedSlots }, (_, i) => i).find(
+      (i) => !user.equippedSlots[i]
+    );
+    if (emptyIdx !== undefined) {
+      user.equippedSlots[emptyIdx] = instanceId;
+    } else if (user.unlockedSlots > 0) {
+      user.equippedSlots[0] = instanceId;
+    }
+  }
+
+  await addToPrizePool(env, 1);
+  await saveUsersMap(env, usersMap);
+
+  const poolState = await getPoolState(env);
+  const poolSummary = computePoolSummary(usersMap, poolState, user);
+
+  return jsonResponse({
+    ok: true,
+    perk: invItem,
+    user,
+    shareBreakdown: calculateUserShareBreakdown(user),
+    poolSummary,
+  });
+}
+
+// 5. Equip / Unequip Perk into Boost Slot
+async function handleEquipPerk(request, env) {
+  const body = await request.json();
+  const userId = String(body.userId || "").trim();
+  const slotIndex = Number(body.slotIndex);
+  const instanceId = body.instanceId ? String(body.instanceId).trim() : "";
+
+  const usersMap = await getUsersMap(env);
+  const user = usersMap[userId];
+  if (!user) return jsonResponse({ ok: false, error: "User not registered" }, 404);
+  normalizeUser(user);
+
+  if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= user.unlockedSlots) {
+    return jsonResponse({ ok: false, error: "Invalid or locked boost slot" }, 400);
+  }
+
+  if (!instanceId) {
+    user.equippedSlots[slotIndex] = "";
+  } else {
+    const owns = user.inventory.some((item) => item.instanceId === instanceId);
+    if (!owns) return jsonResponse({ ok: false, error: "Perk not found in inventory" }, 404);
+    user.equippedSlots[slotIndex] = instanceId;
   }
 
   await saveUsersMap(env, usersMap);
   const poolState = await getPoolState(env);
-  const clanSummary = computeClanSummary(usersMap, poolState, user);
+  const poolSummary = computePoolSummary(usersMap, poolState, user);
 
   return jsonResponse({
     ok: true,
-    isFirstPick,
-    clan: CLANS[clanKey],
     user,
-    clanSummary,
+    shareBreakdown: calculateUserShareBreakdown(user),
+    poolSummary,
   });
 }
 
-// 3. Get Clan Leaderboard & Stack Pool Share
-async function handleClanStats(request, env) {
-  const url = new URL(request.url);
-  const viewerId = String(url.searchParams.get("userId") || "").trim();
+// 6. Unlock Extra Boost Slot
+async function handleUnlockBoostSlot(request, env) {
+  const body = await request.json();
+  const userId = String(body.userId || "").trim();
+
   const usersMap = await getUsersMap(env);
+  const user = usersMap[userId];
+  if (!user) return jsonResponse({ ok: false, error: "User not registered" }, 404);
+  normalizeUser(user);
+
+  if (user.unlockedSlots >= MAX_BOOST_SLOTS) {
+    return jsonResponse({ ok: false, error: `Maximum ${MAX_BOOST_SLOTS} boost slots already unlocked` }, 400);
+  }
+  if ((user.points || 0) < SLOT_UNLOCK_COST_PTS) {
+    return jsonResponse({ ok: false, error: `Need ${SLOT_UNLOCK_COST_PTS} Pts to unlock next boost slot` }, 400);
+  }
+
+  user.points -= SLOT_UNLOCK_COST_PTS;
+  user.unlockedSlots += 1;
+
+  await addToPrizePool(env, 2);
+  await saveUsersMap(env, usersMap);
+
   const poolState = await getPoolState(env);
-  const viewer = usersMap[viewerId] ? normalizeUser(usersMap[viewerId]) : null;
-  const clanSummary = computeClanSummary(usersMap, poolState, viewer);
+  const poolSummary = computePoolSummary(usersMap, poolState, user);
 
   return jsonResponse({
     ok: true,
-    clanSummary,
+    user,
+    shareBreakdown: calculateUserShareBreakdown(user),
+    poolSummary,
   });
 }
 
-// 4. Profile Photo Update
+// 7. Profile Photo Update
 async function handleUpdateProfile(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -582,7 +803,7 @@ async function handleUpdateProfile(request, env) {
   return jsonResponse({ ok: true, user });
 }
 
-// 5. Global Members List (Sorted by Tasks Accepted + Per-User Post Count + Blue/Red Bells + Clan Badge)
+// 8. Global Members List (Sorted by Tasks Accepted + Per-User Post Count + Blue/Red Bells + Auto Pool Tier)
 async function handleGetMembers(request, env) {
   const url = new URL(request.url);
   const viewerId = String(url.searchParams.get("userId") || "").trim();
@@ -590,8 +811,6 @@ async function handleGetMembers(request, env) {
   const usersMap = await getUsersMap(env);
   const threads = await getActiveThreads(env);
   const posts = await getActivePosts(env);
-  const viewer = usersMap[viewerId] ? normalizeUser(usersMap[viewerId]) : null;
-  const viewerTeam = new Set(viewer ? viewer.teamConnections : []);
 
   const postCountByUser = {};
   for (const p of posts) {
@@ -630,7 +849,15 @@ async function handleGetMembers(request, env) {
       );
 
       const userPostCount = postCountByUser[u.userId] || 0;
-      const clanObj = u.clan && CLANS[u.clan] ? CLANS[u.clan] : null;
+      const shareInfo = calculateUserShareBreakdown(u);
+      const poolBadge =
+        shareInfo.tierKey === "blue"
+          ? "🔵"
+          : shareInfo.tierKey === "green"
+            ? "🟢"
+            : shareInfo.tierKey === "red"
+              ? "🔴"
+              : "";
 
       return {
         userId: u.userId,
@@ -638,8 +865,9 @@ async function handleGetMembers(request, env) {
         username: u.username || "",
         displayHandle: u.username ? `@${u.username}` : u.firstName || "Builder",
         avatarUrl: avatar,
-        clan: u.clan || "",
-        clanBadge: clanObj ? clanObj.badge : "",
+        poolTier: shareInfo.tierKey,
+        poolBadge,
+        finalShare: shareInfo.finalShare,
         points: u.points || 0,
         streakDays: u.streakDays || 0,
         joinedAt: u.joinedAt || 0,
@@ -649,7 +877,6 @@ async function handleGetMembers(request, env) {
         activeTasksCount: memberActiveTasks.length,
         hasBlueBell: memberActiveTasks.length > 0,
         hasRedBell: Boolean(acceptedViewerTaskThread),
-        isTeammate: viewerTeam.has(u.userId),
         activeThreadId: acceptedViewerTaskThread
           ? acceptedViewerTaskThread.id
           : anyThreadWithViewer
@@ -672,7 +899,7 @@ async function handleGetMembers(request, env) {
   });
 }
 
-// 6. Shared Feed
+// 9. Shared Feed
 async function handleGetPosts(request, env) {
   const posts = await getActivePosts(env);
   const usersMap = await getUsersMap(env);
@@ -681,20 +908,29 @@ async function handleGetPosts(request, env) {
 
   const enrichedPosts = posts.map((p) => {
     const author = usersMap[p.authorId];
-    const clanBadge = author && author.clan && CLANS[author.clan] ? CLANS[author.clan].badge : "";
+    const shareInfo = author ? calculateUserShareBreakdown(author) : null;
+    const poolBadge =
+      shareInfo && shareInfo.tierKey === "blue"
+        ? "🔵"
+        : shareInfo && shareInfo.tierKey === "green"
+          ? "🟢"
+          : shareInfo && shareInfo.tierKey === "red"
+            ? "🔴"
+            : "";
+
     if (!p.faviconUrl || !p.platform) {
       const meta = parseLinkMetadata(p.url);
       if (meta) {
         return {
           ...p,
-          authorClanBadge: clanBadge,
+          authorPoolBadge: poolBadge,
           hostname: p.hostname || meta.hostname,
           platform: p.platform || meta.platform,
           faviconUrl: p.faviconUrl || meta.faviconUrl,
         };
       }
     }
-    return { ...p, authorClanBadge: clanBadge };
+    return { ...p, authorPoolBadge: poolBadge };
   });
 
   return jsonResponse({
@@ -707,7 +943,7 @@ async function handleGetPosts(request, env) {
   });
 }
 
-// 7. Create Post
+// 10. Create Post
 async function handleCreatePost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -730,7 +966,7 @@ async function handleCreatePost(request, env) {
   return jsonResponse({ ok: true, post: result.post, user: result.user });
 }
 
-// 8. Get 3-Day Task Threads for User
+// 11. Get 3-Day Task Threads for User
 async function handleGetThreads(request, env) {
   const url = new URL(request.url);
   const userId = String(url.searchParams.get("userId") || "").trim();
@@ -741,22 +977,19 @@ async function handleGetThreads(request, env) {
     .filter((t) => t.ownerId === userId || t.workerId === userId)
     .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
 
-  const alertCount = mine.filter((t) => {
-    if (t.ownerId === userId && (t.status === "active" || t.status === "ready_for_review")) return true;
-    if (t.workerId === userId && t.teamInviteStatus === "pending") return true;
-    return false;
-  }).length;
+  const alertCount = mine.filter(
+    (t) => t.ownerId === userId && (t.status === "active" || t.status === "ready_for_review")
+  ).length;
 
   return jsonResponse({
     ok: true,
     threads: mine,
     alertCount,
     threadTtlDays: 3,
-    teamHandshakeCost: TEAM_HANDSHAKE_COST_PTS,
   });
 }
 
-// 9. Worker Accepts a Feed URL Task
+// 12. Worker Accepts a Feed URL Task
 async function handleAcceptTask(request, env) {
   const body = await request.json();
   const workerId = String(body.userId || "").trim();
@@ -806,7 +1039,6 @@ async function handleAcceptTask(request, env) {
     workerAvatar,
     checklist,
     status: "active",
-    teamInviteStatus: "none",
     createdAt: now,
     updatedAt: now,
     expiresAt: now + THREAD_TTL_MS,
@@ -840,15 +1072,14 @@ async function handleAcceptTask(request, env) {
     await sendTelegramMessage(
       env,
       ownerChatId,
-      `🔔 ${workerName} accepted your URL task (${post.url})!
-Open Employer99 Messages to track their checklist and Grant or Decline.`
+      `🔔 ${workerName} accepted your URL task (${post.url})!\nOpen Employer99 Messages to track their checklist and Grant or Decline.`
     );
   }
 
   return jsonResponse({ ok: true, thread });
 }
 
-// 10. Toggle Live Checklist Step
+// 13. Toggle Live Checklist Step
 async function handleToggleChecklistItem(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -879,7 +1110,7 @@ async function handleToggleChecklistItem(request, env) {
   return jsonResponse({ ok: true, thread });
 }
 
-// 11. Two-Way Reply & Slash Commands (/checklist, /done, /thank)
+// 14. Two-Way Reply & Slash Commands (/checklist, /done, /thank)
 async function handleThreadReply(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -950,7 +1181,7 @@ async function handleThreadReply(request, env) {
   return jsonResponse({ ok: true, thread });
 }
 
-// 12. URL Creator Presses GRANT or DECLINE (+ contributes 1 Pt to Clan Stack Pool on Grant)
+// 15. URL Creator Presses GRANT or DECLINE (+ updates worker's engagement & auto-routes Red/Green/Blue pool)
 async function handleOwnerDecision(request, env) {
   const body = await request.json();
   const ownerId = String(body.userId || "").trim();
@@ -986,8 +1217,9 @@ async function handleOwnerDecision(request, env) {
       normalizeUser(worker);
       worker.points = (worker.points || 0) + rewardPts;
       worker.tasksCompletedCount = (worker.tasksCompletedCount || 0) + 1;
+      worker.cycleTasksCompleted = Math.min(5, (worker.cycleTasksCompleted || 0) + 1);
     }
-    await addToClanPool(env, 1);
+    await addToPrizePool(env, 1);
 
     const posts = await getActivePosts(env);
     const post = posts.find((p) => p.id === thread.postId);
@@ -996,12 +1228,15 @@ async function handleOwnerDecision(request, env) {
       await env.DB.put("posts", JSON.stringify(posts));
     }
 
+    const workerShare = worker ? calculateUserShareBreakdown(worker) : null;
+    const poolNote = workerShare ? ` (${workerShare.tierLabel} · ${workerShare.finalShare}x share)` : "";
+
     thread.messages.push({
       id: `m_${now}_grant`,
       senderId: ownerId,
       senderName: thread.ownerName,
       kind: "system",
-      text: `✅ ${thread.ownerName} GRANTED +${rewardPts} Pts to ${thread.workerName} (+1 Pt added to Clan Stack Pool)!`,
+      text: `✅ ${thread.ownerName} GRANTED +${rewardPts} Pts to ${thread.workerName}${poolNote}!`,
       createdAt: now,
     });
   } else {
@@ -1029,129 +1264,7 @@ async function handleOwnerDecision(request, env) {
   return jsonResponse({ ok: true, thread, user: owner });
 }
 
-// 13. Creator Sends Thank You + Optional Team / Followers Handshake Invite
-async function handleTeamInvite(request, env) {
-  const body = await request.json();
-  const ownerId = String(body.userId || "").trim();
-  const threadId = String(body.threadId || "").trim();
-  const customThankYou = String(body.thankYouText || "").trim();
-
-  const usersMap = await getUsersMap(env);
-  const owner = usersMap[ownerId];
-  if (!owner) return jsonResponse({ ok: false, error: "User not found" }, 404);
-  normalizeUser(owner);
-
-  if ((owner.points || 0) < TEAM_HANDSHAKE_COST_PTS) {
-    return jsonResponse({
-      ok: false,
-      error: `Need ${TEAM_HANDSHAKE_COST_PTS} Pts to send a Team / Followers Handshake invite`,
-    }, 400);
-  }
-
-  const threads = await getActiveThreads(env);
-  const thread = threads.find((t) => t.id === threadId);
-  if (!thread) return jsonResponse({ ok: false, error: "Thread expired" }, 404);
-  if (thread.ownerId !== ownerId) return jsonResponse({ ok: false, error: "Unauthorized" }, 403);
-  if (thread.status !== "granted") {
-    return jsonResponse({ ok: false, error: "Grant the completed task before sending a team invite" }, 400);
-  }
-
-  owner.points -= TEAM_HANDSHAKE_COST_PTS;
-  thread.teamInviteStatus = "pending";
-
-  const now = Date.now();
-  const msgText =
-    customThankYou ||
-    `🙏 Thank you ${thread.workerName} for the awesome work! Would you like to join my Team / Followers list for recurring builds? (Optional Handshake — -${TEAM_HANDSHAKE_COST_PTS} Pts creator stake)`;
-
-  thread.messages.push({
-    id: `m_${now}_invite`,
-    senderId: ownerId,
-    senderName: thread.ownerName,
-    kind: "team_invite",
-    text: msgText,
-    createdAt: now,
-  });
-  thread.updatedAt = now;
-
-  await saveUsersMap(env, usersMap);
-  await saveActiveThreads(env, threads);
-
-  return jsonResponse({ ok: true, thread, user: owner });
-}
-
-// 14. Worker Accepts or Declines Optional Team Handshake
-async function handleTeamRespond(request, env) {
-  const body = await request.json();
-  const workerId = String(body.userId || "").trim();
-  const threadId = String(body.threadId || "").trim();
-  const responseChoice = String(body.choice || "").toLowerCase();
-
-  if (responseChoice !== "accept" && responseChoice !== "decline") {
-    return jsonResponse({ ok: false, error: "Choice must be accept or decline" }, 400);
-  }
-
-  const usersMap = await getUsersMap(env);
-  const worker = usersMap[workerId];
-  if (!worker) return jsonResponse({ ok: false, error: "User not found" }, 404);
-  normalizeUser(worker);
-
-  const threads = await getActiveThreads(env);
-  const thread = threads.find((t) => t.id === threadId);
-  if (!thread) return jsonResponse({ ok: false, error: "Thread expired" }, 404);
-  if (thread.workerId !== workerId) return jsonResponse({ ok: false, error: "Unauthorized" }, 403);
-
-  const owner = usersMap[thread.ownerId];
-  const now = Date.now();
-
-  if (responseChoice === "accept") {
-    thread.teamInviteStatus = "accepted";
-    if (!worker.teamConnections.includes(thread.ownerId)) {
-      worker.teamConnections.push(thread.ownerId);
-    }
-    if (owner) {
-      normalizeUser(owner);
-      if (!owner.teamConnections.includes(workerId)) {
-        owner.teamConnections.push(workerId);
-      }
-      owner.points = (owner.points || 0) + 1;
-    }
-    worker.points = (worker.points || 0) + 1;
-
-    thread.messages.push({
-      id: `m_${now}_hs_yes`,
-      senderId: workerId,
-      senderName: thread.workerName,
-      kind: "handshake",
-      text: `🤝 Handshake Complete! ${thread.workerName} & ${thread.ownerName} are now Team / Followers (+1 Pt bond bonus each).`,
-      createdAt: now,
-    });
-  } else {
-    thread.teamInviteStatus = "declined";
-    if (owner) {
-      normalizeUser(owner);
-      owner.points = (owner.points || 0) + 1;
-    }
-    worker.points = (worker.points || 0) + 1;
-
-    thread.messages.push({
-      id: `m_${now}_hs_no`,
-      senderId: workerId,
-      senderName: thread.workerName,
-      kind: "handshake",
-      text: `✨ Team invite declined smoothly — +1 Pt handed to both ${thread.ownerName} and ${thread.workerName}.`,
-      createdAt: now,
-    });
-  }
-
-  thread.updatedAt = now;
-  await saveUsersMap(env, usersMap);
-  await saveActiveThreads(env, threads);
-
-  return jsonResponse({ ok: true, thread, user: worker });
-}
-
-// 15. 7-Day Streak Check-In
+// 16. 7-Day Streak Check-In
 async function handleCheckin(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -1184,7 +1297,7 @@ async function handleCheckin(request, env) {
   return jsonResponse({ ok: true, dayNumber: nextDay, isSeventhDay, wasSkipped, awarded, user });
 }
 
-// 16. Rewarded Ad (+1 Pt contributed into the Clan Stack Pool per ad watched!)
+// 17. Rewarded Ad (+1 Pt contributed into the Prize Pool per ad watched)
 async function handleRewardAd(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -1215,22 +1328,22 @@ async function handleRewardAd(request, env) {
   user.lastAdAt = now;
   user.points = (user.points || 0) + AD_REWARD_POINTS;
 
-  await addToClanPool(env, 1);
+  await addToPrizePool(env, 1);
   await saveUsersMap(env, usersMap);
 
   const poolState = await getPoolState(env);
-  const clanSummary = computeClanSummary(usersMap, poolState, user);
+  const poolSummary = computePoolSummary(usersMap, poolState, user);
 
   return jsonResponse({
     ok: true,
     awarded: AD_REWARD_POINTS,
     remainingToday: MAX_DAILY_ADS - user.adsWatchedToday,
     user,
-    clanSummary,
+    poolSummary,
   });
 }
 
-// 17. Boost Post (+1 Pt contributed into the Clan Stack Pool!)
+// 18. Boost Post (+1 Pt contributed into the Prize Pool)
 async function handleBoost(request, env) {
   const body = await request.json();
   const userId = String(body.userId || "").trim();
@@ -1256,14 +1369,14 @@ async function handleBoost(request, env) {
   post.boostPlan = plan.label;
   post.boostTier = Math.max(post.boostTier || 1, plan.tier);
 
-  await addToClanPool(env, 1);
+  await addToPrizePool(env, 1);
   await saveUsersMap(env, usersMap);
   await env.DB.put("posts", JSON.stringify(posts));
 
   return jsonResponse({ ok: true, plan, user, post });
 }
 
-// 18. Status & Bot Views / Analytics Endpoint
+// 19. Status & Bot Views / Analytics Endpoint
 async function handleStatus(request, env) {
   const usersMap = await getUsersMap(env);
   const posts = await getActivePosts(env);
@@ -1277,11 +1390,11 @@ async function handleStatus(request, env) {
     dailyViews: {},
   };
   const poolState = await getPoolState(env);
-  const clanSummary = computeClanSummary(usersMap, poolState, null);
+  const poolSummary = computePoolSummary(usersMap, poolState, null);
 
   return jsonResponse({
     ok: true,
-    version: "v26",
+    version: "v27",
     kvConnected: Boolean(env.DB),
     totalMembers: Object.keys(usersMap).length,
     activePostsCount: posts.length,
@@ -1289,11 +1402,11 @@ async function handleStatus(request, env) {
     creatorSlotsUsed: activeAuthors.size,
     creatorSlotsMax: MAX_POSTING_USERS,
     viewsAndTraffic: metrics,
-    clanSummary,
+    poolSummary,
   });
 }
 
-// 19. Telegram Webhook + Bot Hit Counter
+// 20. Telegram Webhook + Bot Hit Counter
 async function handleTelegramWebhook(request, env) {
   await recordAppView(env, "bot");
   const update = await request.json();
@@ -1313,14 +1426,16 @@ async function handleTelegramWebhook(request, env) {
       avatarUrl: "",
       githubUsername: "",
       authSource: "telegram",
-      clan: "",
       telegramChatId: String(chatId),
-      points: 10,
+      points: 12,
       streakDays: 0,
       tasksAcceptedCount: 0,
       tasksCompletedCount: 0,
+      cycleTasksCompleted: 0,
+      unlockedSlots: 1,
+      inventory: [],
+      equippedSlots: [],
       checkedDates: [],
-      teamConnections: [],
       joinedAt: Date.now(),
       lastCheckinDate: "",
       lastPostAt: 0,
@@ -1338,7 +1453,7 @@ async function handleTelegramWebhook(request, env) {
     await sendTelegramMessage(
       env,
       chatId,
-      "Welcome to Employer99! Open the Mini App to choose your Red, Green, or Blue Clan, browse the live Feed, accept URL tasks, and earn a share of the Clan Stack Pool."
+      "Welcome to Employer99! Open the Mini App to complete tasks (1-2 Red, 3-4 Green, 5/5 Blue pool), buy & equip Boost Slots in Perks, and share the Prize Pool."
     );
     return jsonResponse({ ok: true });
   }
