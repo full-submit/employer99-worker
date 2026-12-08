@@ -25,18 +25,50 @@ async function claim(e,name,id){
   await e.DB.put(k,id);return true;
 }
 const tg=(e,m,b)=>fetch(`https://api.telegram.org/bot${e.BOT_TOKEN}/${m}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+const GUIDE=`👋 Welcome to Employer99!
+Before you open the mini app: we are onboarding new members for launch. Here is your guide.
+
+1. Start: subscribe with your email on the first screen. If we are not live yet, check back soon.
+2. Feed: read posts, tap Read more, do a task, tick the box and Submit. It costs 1 point and gives back 2.
+3. Post: tap + to write a title, paragraphs and tasks, then Publish.
+4. Points: you start with 5. Watch an ad for +3 (3 a day).
+5. Votes: use ‹ › to open Votes. You get 2 votes, 1 point each.
+6. Perks: 3 points buys 2 extra votes.
+7. Leaderboard: see the top 10 by points.
+8. Members: ☰ shows profiles, with Task / No task sorting.
+9. Settings: ⚙️ in Members. Rename (5 points), background, typewriter and glow name.`;
+const TAG=/^#(tguide|rguide|tupdates|updates|tannouncements|announcements|anncoments)\b\s*/i;
+const say=(e,id,text)=>tg(e,'sendMessage',{chat_id:id,text:text.slice(0,4096)});
+// free plan limits requests per run: first 45 bot users only
+const broadcast=async(e,text)=>{
+  const l=await e.DB.list({prefix:'v2:sub:',limit:45});
+  await Promise.allSettled(l.keys.map(k=>say(e,k.name.slice(7),text)));
+};
+async function tagged(e,ctx,raw){
+  const hit=raw.match(TAG),tag=hit[1].toLowerCase(),body=raw.slice(hit[0].length).trim();
+  if(!body)return;
+  const test=tag.startsWith('t'),kind=tag.includes('guide')?'':tag.includes('updates')?'🆕 Update\n\n':'📣 Announcement\n\n';
+  if(test){if(e.OWNER_ID)await say(e,e.OWNER_ID,'TEST (only you)\n\n'+kind+body);return}
+  if(tag==='rguide')await e.DB.put('v2:guide',body);
+  ctx.waitUntil(broadcast(e,kind+body));
+}
 async function webhook(req,e,ctx){
   if(!e.WEBHOOK_SECRET||req.headers.get('X-Telegram-Bot-Api-Secret-Token')!==e.WEBHOOK_SECRET)return json({},403);
   const x=await req.json(),m=x.message,c=x.channel_post;
-  if(m?.text?.startsWith('/start')){
-    await put(e,'v2:sub:'+m.chat.id,1);
-    await tg(e,'sendMessage',{chat_id:m.chat.id,text:'Welcome to Employer99! You will get an alert when the channel posts. Open the Mini App to start.'});
+  if(m?.chat.type==='private'&&m.text){
+    const hit=m.text.match(TAG);
+    if(/^\/(start|guide)/.test(m.text)){
+      await put(e,'v2:sub:'+m.chat.id,1);
+      await say(e,m.chat.id,await e.DB.get('v2:guide')||GUIDE);
+    }else if(hit&&hit[1].toLowerCase().startsWith('t')&&String(m.from.id)===e.OWNER_ID)await tagged(e,ctx,m.text);
   }
   if(c&&c.chat.username?.toLowerCase()===CHANNEL){
-    // free plan limits requests per run: first 45 subscribers only
-    const l=await e.DB.list({prefix:'v2:sub:',limit:45});
-    const link=c.chat.username?`\nhttps://t.me/${c.chat.username}/${c.message_id}`:'';
-    ctx.waitUntil(Promise.allSettled(l.keys.map(k=>tg(e,'sendMessage',{chat_id:k.name.slice(7),text:'🔔 New post in '+c.chat.title+link}))));
+    const raw=(c.text||c.caption||'').trim();
+    if(TAG.test(raw))await tagged(e,ctx,raw);
+    else{
+      const link=`\nhttps://t.me/${c.chat.username}/${c.message_id}`;
+      ctx.waitUntil(broadcast(e,'🔔 New post in '+c.chat.title+link));
+    }
   }
   return json({ok:true});
 }
