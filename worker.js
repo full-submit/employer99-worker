@@ -67,6 +67,20 @@ export default{async fetch(req,e,ctx){
     if(path==='/state'){
       return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts,members,votes:TOPICS.map(n=>({n,c:(votes[n]||[]).length,mine:(votes[n]||[]).includes(id)}))});
     }
+    if(path==='/subscribe'){
+      const email=clean(b.email,120).toLowerCase();
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return fail('Enter a valid email');
+      const first=!u.email;u.email=email;await save(e,u);
+      if(first){
+        const who=t.username?'@'+t.username:u.name;
+        const subs=(await e.DB.list({prefix:'v2:sub:',limit:40})).keys.map(k=>k.name.slice(7)).filter(c=>c!==id);
+        ctx.waitUntil(Promise.allSettled([
+          tg(e,'sendMessage',{chat_id:'@'+CHANNEL,text:`🎉 New subscriber: ${who}`}),
+          ...subs.map(c=>tg(e,'sendMessage',{chat_id:c,text:`👋 ${who} just subscribed. Welcome them!`}))
+        ]));
+      }
+      return json({ok:true});
+    }
     if(!live)return fail('Waiting for members to join');
     if(path==='/rename'){
       if(u.points<5)return fail('Renaming costs 5 points');
