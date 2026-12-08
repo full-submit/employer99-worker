@@ -1,7 +1,9 @@
 // Employer99 worker v26. Bindings: DB (KV). Secrets: BOT_TOKEN, WEBHOOK_SECRET. Optional: CHANNEL_ID
+import {DEBUG,LAUNCH,CHANNEL} from './debug.js';
+// Also set secret OWNER_ID (your Telegram user id)
 const APP='https://employer99.balandinoalex.workers.dev';
 const H={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,X-Init-Data','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
-const TOPICS=['Telegram apps','Facebook apps','Discord apps','Websites','Ads','Getting indexed','Others'];
+const TOPICS=['Telegram apps','Facebook apps','Discord apps','Websites'];
 const COST=1,REWARD=2,AD=3,MAX_ADS=3;
 const json=(d,s=200)=>Response.json(d,{status:s,headers:H});
 const get=(e,k,d)=>e.DB.get(k,'json').then(v=>v??d);
@@ -30,7 +32,7 @@ async function webhook(req,e,ctx){
     await put(e,'v2:sub:'+m.chat.id,1);
     await tg(e,'sendMessage',{chat_id:m.chat.id,text:'Welcome to Employer99! You will get an alert when the channel posts. Open the Mini App to start.'});
   }
-  if(c&&(!e.CHANNEL_ID||String(c.chat.id)===e.CHANNEL_ID)){
+  if(c&&c.chat.username?.toLowerCase()===CHANNEL){
     // free plan limits requests per run: first 45 subscribers only
     const l=await e.DB.list({prefix:'v2:sub:',limit:45});
     const link=c.chat.username?`\nhttps://t.me/${c.chat.username}/${c.message_id}`:'';
@@ -51,19 +53,28 @@ export default{async fetch(req,e,ctx){
       let name=clean(t.username||t.first_name,24)||'Builder';
       if(!await claim(e,name,id)){name+='_'+id;await claim(e,name,id)}
       u={id,name,points:5,tasks:0,done:[],day:'',ads:0,last:0};await save(e,u);
+      if(e.OWNER_ID)ctx.waitUntil(tg(e,'sendMessage',{chat_id:e.OWNER_ID,text:'New member: '+name}));
     }
     const posts=await get(e,'v2:posts',[]),votes=await get(e,'v2:votes',{});
     const fail=m=>json({error:m},400);
-    if(path==='/state'){
-      const members=(await e.DB.list({prefix:'v2:u:'})).keys.map(k=>k.metadata).filter(Boolean);
-      return json({user:u,posts,members,votes:TOPICS.map(n=>({n,c:(votes[n]||[]).length,mine:(votes[n]||[]).includes(id)}))});
+    const members=(await e.DB.list({prefix:'v2:u:'})).keys.map(k=>k.metadata).filter(Boolean);
+    const count=Math.max(members.length,1);
+    let live=DEBUG||!!await e.DB.get('v2:live');
+    if(!live&&count>=LAUNCH){
+      live=true;await e.DB.put('v2:live','1');
+      ctx.waitUntil(tg(e,'sendMessage',{chat_id:'@'+CHANNEL,text:'🚀 Employer99 is live now!'}));
     }
+    if(path==='/state'){
+      return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts,members,votes:TOPICS.map(n=>({n,c:(votes[n]||[]).length,mine:(votes[n]||[]).includes(id)}))});
+    }
+    if(!live)return fail('Waiting for members to join');
     if(path==='/rename'){
+      if(u.points<5)return fail('Renaming costs 5 points');
       const name=clean(b.name,24);
       if(name.length<3)return fail('Use at least 3 characters');
       if(!await claim(e,name,id))return fail('That username is taken');
       if(name.toLowerCase()!==u.name.toLowerCase())await e.DB.delete('v2:n:'+u.name.toLowerCase());
-      u.name=name;await save(e,u);
+      u.name=name;u.points-=5;await save(e,u);
     }else if(path==='/post'){
       const old=posts.find(p=>p.id===b.id&&p.by===id);
       const blocks=(b.blocks||[]).slice(0,5).map((x,i)=>({k:old?.blocks[i]?.k||crypto.randomUUID().slice(0,8),text:clean(x.text,600),task:clean(x.task,200)})).filter(x=>x.text||x.task);
@@ -90,7 +101,10 @@ export default{async fetch(req,e,ctx){
     }else if(path==='/vote'){
       if(!TOPICS.includes(b.topic))return fail('Unknown topic');
       const v=votes[b.topic]||[];
-      votes[b.topic]=v.includes(id)?v.filter(x=>x!==id):[...v,id];
+      if(v.includes(id))return fail('Already voted for this');
+      if(Object.values(votes).filter(a=>a.includes(id)).length>=2)return fail('Both votes used');
+      if(u.points<1)return fail('A vote costs 1 point');
+      u.points--;await save(e,u);votes[b.topic]=[...v,id];
       await put(e,'v2:votes',votes);
     }else return json({error:'Not found'},404);
     return json({ok:true});
