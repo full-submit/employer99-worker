@@ -16,7 +16,7 @@ async function auth(req,e){
   const str=[...q].map(([k,v])=>k+'='+v).sort().join('\n');
   const key=await hmac(new TextEncoder().encode('WebAppData'),e.BOT_TOKEN);
   const hex=[...await hmac(key,str)].map(b=>b.toString(16).padStart(2,'0')).join('');
-  if(hex!==hash||Date.now()/1000-q.get('auth_date')>86400)return null;
+  if(hex!==hash||Date.now()/1000-Number(q.get('auth_date'))>86400)return null;
   return JSON.parse(q.get('user'));
 }
 async function claim(e,name,id){
@@ -32,7 +32,7 @@ Before you open the mini app: we are onboarding new members for launch. Here is 
 2. Feed: read posts, tap Read more, do a task, tick the box and Submit. It costs 1 point and gives back 2.
 3. Post: tap + to write a title, paragraphs and tasks, then Publish.
 4. Points: you start with 5. Watch an ad for +3 (3 a day).
-5. Votes: use ‹ › to open Votes. You get 2 votes, 1 point each.
+5. Votes: use �� › to open Votes. You get 2 votes, 1 point each.
 6. Perks: 3 points buys 2 extra votes.
 7. Leaderboard: see the top 10 by points.
 8. Members: ☰ shows profiles, with Task / No task sorting.
@@ -53,23 +53,33 @@ async function tagged(e,ctx,raw){
   ctx.waitUntil(broadcast(e,kind+body));
 }
 async function webhook(req,e,ctx){
-  if(!e.WEBHOOK_SECRET||req.headers.get('X-Telegram-Bot-Api-Secret-Token')!==e.WEBHOOK_SECRET)return json({},403);
-  const x=await req.json(),m=x.message,c=x.channel_post;
+  if(!e.WEBHOOK_SECRET||req.headers.get('X-Telegram-Bot-Api-Secret-Token')!==e.WEBHOOK_SECRET){
+    console.warn('Telegram webhook rejected: missing or mismatched secret');
+    return json({},403);
+  }
+  let x;
+  try{x=await req.json()}catch(err){console.error('Telegram webhook JSON parse failed',err);return json({error:'Invalid JSON'},400)}
+  const m=x.message,c=x.channel_post;
+  console.log('Telegram webhook update',JSON.stringify({update_id:x.update_id,has_message:!!m,has_channel_post:!!c,private_chat:m?.chat?.type==='private',message_text:m?.text,channel_username:c?.chat?.username,channel_id:c?.chat?.id,message_id:c?.message_id,sender_id:m?.from?.id}));
   if(m?.chat.type==='private'&&m.text){
     const hit=m.text.match(TAG);
     if(/^\/(start|guide)/.test(m.text)){
       await put(e,'v2:sub:'+m.chat.id,1);
       await say(e,m.chat.id,await e.DB.get('v2:guide')||GUIDE);
-    }else if(hit&&hit[1].toLowerCase().startsWith('t')&&String(m.from.id)===e.OWNER_ID)await tagged(e,ctx,m.text);
+    }else if(hit&&hit[1].toLowerCase().startsWith('t')&&String(m.from.id)===e.OWNER_ID){
+      console.log('Owner test tag received',JSON.stringify({sender_id:m.from.id,tag:hit[1],text:m.text.slice(0,200)}));
+      await tagged(e,ctx,m.text);
+    }else if(hit){console.warn('Tagged owner command ignored: sender is not OWNER_ID')}
   }
   if(c&&c.chat.username?.toLowerCase()===CHANNEL){
+    console.log('Matching channel post received',JSON.stringify({channel:c.chat.username,message_id:c.message_id,text:(c.text||c.caption||'').slice(0,200)}));
     const raw=(c.text||c.caption||'').trim();
     if(TAG.test(raw))await tagged(e,ctx,raw);
     else{
       const link=`\nhttps://t.me/${c.chat.username}/${c.message_id}`;
       ctx.waitUntil(broadcast(e,'🔔 New post in '+c.chat.title+link));
     }
-  }
+  }else if(c){console.warn('Channel post ignored: channel username mismatch',JSON.stringify({received:c.chat?.username,configured:CHANNEL}))}
   return json({ok:true});
 }
 export default{async fetch(req,e,ctx){
@@ -160,5 +170,5 @@ export default{async fetch(req,e,ctx){
       await put(e,'v2:votes',votes);
     }else return json({error:'Not found'},404);
     return json({ok:true});
-  }catch(err){return json({error:'Server error'},500)}
+  }catch(err){console.error('Employer99 Worker exception',err?.stack||String(err));return json({error:'Server error'},500)}
 }};
