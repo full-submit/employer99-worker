@@ -98,13 +98,19 @@ export default{async fetch(req,e,ctx){
       if(u.ads>=MAX_ADS)return fail('Daily ad limit reached');
       if(Date.now()-u.last<60000)return fail('Wait one minute');
       u.ads++;u.last=Date.now();u.points+=AD;await save(e,u);
+    }else if(path==='/perk'){
+      if(u.points<3)return fail('The pack costs 3 points');
+      u.points-=3;u.extra=(u.extra||0)+2;await save(e,u);
     }else if(path==='/vote'){
       if(!TOPICS.includes(b.topic))return fail('Unknown topic');
       const v=votes[b.topic]||[];
       if(v.includes(id))return fail('Already voted for this');
-      if(Object.values(votes).filter(a=>a.includes(id)).length>=2)return fail('Both votes used');
-      if(u.points<1)return fail('A vote costs 1 point');
-      u.points--;await save(e,u);votes[b.topic]=[...v,id];
+      if(Object.values(votes).filter(a=>a.includes(id)).length<2){
+        if(u.points<1)return fail('A vote costs 1 point');
+        u.points--;
+      }else if(u.extra>0)u.extra--;
+      else return fail('No votes left. Get a vote pack in Perks');
+      await save(e,u);votes[b.topic]=[...v,id];
       await put(e,'v2:votes',votes);
     }else return json({error:'Not found'},404);
     return json({ok:true});
