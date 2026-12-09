@@ -4,11 +4,13 @@ import {DEBUG,LAUNCH,CHANNEL} from './debug.js';
 const APP='https://employer99.balandinoalex.workers.dev';
 const H={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,X-Init-Data','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
 const TOPICS=['Telegram apps','Facebook apps','Discord apps','Websites'];
+const EXPIRE=3*864e5; // posts last 3 days
 const COST=1,REWARD=2,AD=3,MAX_ADS=3;
 const json=(d,s=200)=>Response.json(d,{status:s,headers:H});
 const get=(e,k,d)=>e.DB.get(k,'json').then(v=>v??d);
 const put=(e,k,v,o)=>e.DB.put(k,JSON.stringify(v),o);
-const save=(e,u)=>put(e,'v2:u:'+u.id,u,{metadata:{id:u.id,n:u.name,p:u.points,t:u.tasks,g:u.got||0}});
+const score=u=>(u.paid||0)+(u.staked?Math.round(100*(u.paid||0)/u.staked):0);
+const save=(e,u)=>put(e,'v2:u:'+u.id,u,{metadata:{id:u.id,n:u.name,p:u.points,t:u.tasks,g:u.got||0,s:score(u),paid:u.paid||0,st:u.staked||0}});
 const clean=(s,n)=>String(s||'').trim().slice(0,n);
 const hmac=async(key,msg)=>{const k=await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign']);return new Uint8Array(await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(msg)))};
 async function auth(req,e){
@@ -29,8 +31,8 @@ const GUIDE=`👋 Welcome to Employer99!
 Before you open the mini app: we are onboarding new members for launch. Here is your guide.
 
 1. Start: subscribe with your email on the first screen. If we are not live yet, check back soon.
-2. Feed: read posts, tap Read more, do a task, tick the box and Submit. It costs 1 point and gives back 2.
-3. Post: tap + to write a title, paragraphs and tasks, then Publish.
+2. Feed: read posts, tap Read more, do a task, tick the box and Submit to earn points from the poster pool.
+3. Post: tap + to write a title, paragraphs and tasks. Stake points as the pool and set the reward per task, then Publish. Posts expire after 3 days.
 4. Points: you start with 5. Watch an ad for +3 (3 a day).
 5. Votes: use ‹ › to open Votes. On Fridays pick up to 3 topics, 1 point each.
 6. Perks: 3 points buys 2 extra vote boxes.
@@ -72,7 +74,8 @@ async function webhook(req,e,ctx){
   }
   return json({ok:true});
 }
-const GROUPS={Ads:['Ad networks','Ad placement','Ad earnings'],'In-app purchases':['Stars payments','Product setup','Refunds'],Economy:['Points design','Reward pools','Anti-cheat'],Crypto:['Wallet login','Payouts','Token basics'],Games:['Game loops','Leaderboards','Daily rewards'],Hosting:['Cloudflare Workers','GitHub Pages','Domains']};
+const OPTS=['Build it','Make money','Grow members','Other'];
+const GROUPS=Object.fromEntries(['Facebook app','Telegram bot','Discord bot','WhatsApp bot'].map(g=>[g,OPTS]));
 const SUBS=Object.entries(GROUPS).flatMap(([g,a])=>a.map(s=>g+': '+s));
 const fri=()=>{const d=new Date();d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+2)%7));return d.toISOString().slice(0,10)};
 const isOpen=()=>DEBUG||new Date().getUTCDay()===5;
@@ -97,7 +100,7 @@ export default{async fetch(req,e,ctx){
       u={id,name,points:5,tasks:0,done:[],day:'',ads:0,last:0};await save(e,u);
       if(e.OWNER_ID)ctx.waitUntil(tg(e,'sendMessage',{chat_id:e.OWNER_ID,text:'New member: '+name}));
     }
-    const posts=await get(e,'v2:posts',[]);
+    const posts=(await get(e,'v2:posts',[])).filter(p=>Date.now()-(p.at||(p.at=Date.now()))<EXPIRE);
     const fail=m=>json({error:m},400);
     const members=(await e.DB.list({prefix:'v2:u:'})).keys.map(k=>k.metadata).filter(Boolean);
     const count=Math.max(members.length,1);
@@ -138,12 +141,16 @@ export default{async fetch(req,e,ctx){
       u.name=name;u.points-=5;await save(e,u);
     }else if(path==='/post'){
       const old=posts.find(p=>p.id===b.id&&p.by===id);
+      const stake=Math.max(0,Math.floor(+b.stake||0)),reward=Math.min(10,Math.max(1,Math.floor(+b.reward||2)));
+      if(stake>u.points)return fail('You only have '+u.points+' points');
+      if(!old&&stake<reward&&(b.blocks||[]).some(x=>x.task))return fail('Stake at least '+reward+' points for tasks');
       const blocks=(b.blocks||[]).slice(0,5).map((x,i)=>({k:old?.blocks[i]?.k||crypto.randomUUID().slice(0,8),text:clean(x.text,600),task:clean(x.task,200)})).filter(x=>x.text||x.task);
-      const p={id:old?.id||crypto.randomUUID(),by:id,author:u.name,title:clean(b.title,80),intro:clean(b.intro,600),guide:clean(b.guide,3000),blocks};
+      const p={id:old?.id||crypto.randomUUID(),by:id,author:u.name,title:clean(b.title,80),intro:clean(b.intro,600),guide:old?.guide||'',pool:(old?.pool||0)+stake,reward,at:old?.at||Date.now(),paid:old?.paid||0,blocks};
       if(!p.title||!p.intro)return fail('Add a title and a paragraph');
       const i=posts.indexOf(old);
       if(old)posts[i]=p;else posts.unshift(p);
       await put(e,'v2:posts',posts.slice(0,100));
+      u.points-=stake;u.staked=(u.staked||0)+stake;
       u.tasks=Math.max(0,u.tasks+blocks.filter(x=>x.task).length-(old?old.blocks.filter(x=>x.task).length:0));
       await save(e,u);
     }else if(path==='/submit'){
@@ -151,10 +158,12 @@ export default{async fetch(req,e,ctx){
       if(!x)return fail('Task not found');
       if(p.by===id)return fail('You cannot complete your own task');
       if(u.done.includes(key))return fail('Already completed');
-      if(u.points<COST)return fail('Watch an ad to get points');
-      u.points+=REWARD-COST;u.done.push(key);await save(e,u);
+      const give=Math.min(p.reward||2,p.pool||0);
+      if(give<1)return fail('This pool is empty');
+      p.pool-=give;p.paid=(p.paid||0)+give;u.points+=give;u.done.push(key);
+      await put(e,'v2:posts',posts);await save(e,u);
       const poster=await get(e,'v2:u:'+p.by);
-      if(poster){poster.got=(poster.got||0)+1;await save(e,poster)}
+      if(poster){poster.got=(poster.got||0)+1;poster.paid=(poster.paid||0)+give;await save(e,poster)}
     }else if(path==='/ad'){
       const day=new Date().toISOString().slice(0,10);
       if(u.day!==day){u.day=day;u.ads=0}
