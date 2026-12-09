@@ -31,8 +31,8 @@ const GUIDE=`👋 Welcome to Employer99!
 Before you open the mini app: we are onboarding new members for launch. Here is your guide.
 
 1. Start: subscribe with your email on the first screen. If we are not live yet, check back soon.
-2. Feed: read posts, tap Read more, do a task, tick the box and Submit to earn points from the poster pool.
-3. Post: tap + to write a title, paragraphs and tasks. Stake points as the pool and set the reward per task, then Publish. Posts expire after 3 days.
+2. Feed: read posts, tap Read more, do a task, find the secret code for each task and Submit it. Then send the code string to the poster. When they approve you get the points.
+3. Post: tap + to write a title, paragraphs and tasks. Risk points, set points and a secret code per paragraph, then Publish. Posts expire after 3 days.
 4. Points: you start with 5. Watch an ad for +3 (3 a day).
 5. Votes: use ‹ › to open Votes. On Fridays pick up to 3 topics, 1 point each.
 6. Perks: 3 points buys 2 extra vote boxes.
@@ -74,8 +74,8 @@ async function webhook(req,e,ctx){
   }
   return json({ok:true});
 }
-const OPTS=['Build it','Make money','Grow members','Other'];
-const GROUPS=Object.fromEntries(['Facebook app','Telegram bot','Discord bot','WhatsApp bot'].map(g=>[g,OPTS]));
+const OPTS=['Build it','Make money','Grow members'];
+const GROUPS=Object.fromEntries(['Facebook app','Telegram bot','Discord bot','WhatsApp bot','Websites','Terminal'].map(g=>[g,OPTS]));
 const SUBS=Object.entries(GROUPS).flatMap(([g,a])=>a.map(s=>g+': '+s));
 const fri=()=>{const d=new Date();d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+2)%7));return d.toISOString().slice(0,10)};
 const isOpen=()=>DEBUG||new Date().getUTCDay()===5;
@@ -110,7 +110,7 @@ export default{async fetch(req,e,ctx){
       ctx.waitUntil(tg(e,'sendMessage',{chat_id:'@'+CHANNEL,text:'🚀 Employer99 is live now!'}));
     }
     if(path==='/state'){
-      return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts,members,round:await roundInfo(e,u,id),test:DEBUG});
+      return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts:posts.map(p=>p.by===id?p:{...p,blocks:p.blocks.map(({code,...r})=>r)}),inbox:await get(e,'v2:inbox:'+id,[]),members,round:await roundInfo(e,u,id),test:DEBUG});
     }
     if(path==='/subscribe'){
       const email=clean(b.email,120).toLowerCase();
@@ -141,11 +141,12 @@ export default{async fetch(req,e,ctx){
       u.name=name;u.points-=5;await save(e,u);
     }else if(path==='/post'){
       const old=posts.find(p=>p.id===b.id&&p.by===id);
-      const stake=Math.max(0,Math.floor(+b.stake||0)),reward=Math.min(10,Math.max(1,Math.floor(+b.reward||2)));
-      if(stake>u.points)return fail('You only have '+u.points+' points');
-      if(!old&&stake<reward&&(b.blocks||[]).some(x=>x.task))return fail('Stake at least '+reward+' points for tasks');
-      const blocks=(b.blocks||[]).slice(0,5).map((x,i)=>({k:old?.blocks[i]?.k||crypto.randomUUID().slice(0,8),text:clean(x.text,600),task:clean(x.task,200)})).filter(x=>x.text||x.task);
-      const p={id:old?.id||crypto.randomUUID(),by:id,author:u.name,title:clean(b.title,80),intro:clean(b.intro,600),guide:old?.guide||'',pool:(old?.pool||0)+stake,reward,at:old?.at||Date.now(),paid:old?.paid||0,blocks};
+      const stake=Math.max(0,Math.floor(+b.risk||0));
+      if(stake>u.points)return fail('Not enough points');
+      const blocks=(b.blocks||[]).slice(0,5).map((x,i)=>{const task=clean(x.task,200);return{k:old?.blocks[i]?.k||crypto.randomUUID().slice(0,8),text:clean(x.text,600),task,pts:task?Math.min(10,Math.max(1,Math.floor(+x.pts||1))):0,code:task?(old?.blocks[i]?.code||crypto.randomUUID().replace(/-/g,'').slice(0,8).toUpperCase()):''}}).filter(x=>x.text||x.task);
+      const need=blocks.reduce((a,x)=>a+x.pts,0);
+      if(need>(old?.pool||0)+stake)return fail('Risk at least '+need+' points to cover the tasks');
+      const p={id:old?.id||crypto.randomUUID(),by:id,author:u.name,title:clean(b.title,80),intro:clean(b.intro,600),guide:old?.guide||'',pool:(old?.pool||0)+stake,at:old?.at||Date.now(),paid:old?.paid||0,blocks};
       if(!p.title||!p.intro)return fail('Add a title and a paragraph');
       const i=posts.indexOf(old);
       if(old)posts[i]=p;else posts.unshift(p);
@@ -153,17 +154,35 @@ export default{async fetch(req,e,ctx){
       u.points-=stake;u.staked=(u.staked||0)+stake;
       u.tasks=Math.max(0,u.tasks+blocks.filter(x=>x.task).length-(old?old.blocks.filter(x=>x.task).length:0));
       await save(e,u);
-    }else if(path==='/submit'){
-      const p=posts.find(p=>p.id===b.id),x=p?.blocks.find(x=>x.k===b.k&&x.task),key=b.id+':'+b.k;
-      if(!x)return fail('Task not found');
+    }else if(path==='/code'){
+      const p=posts.find(p=>p.id===b.id),x=p?.blocks.find(x=>x.k===b.k&&x.task);
+      if(!x?.code)return fail('Task not found');
       if(p.by===id)return fail('You cannot complete your own task');
-      if(u.done.includes(key))return fail('Already completed');
-      const give=Math.min(p.reward||2,p.pool||0);
-      if(give<1)return fail('This pool is empty');
-      p.pool-=give;p.paid=(p.paid||0)+give;u.points+=give;u.done.push(key);
-      await put(e,'v2:posts',posts);await save(e,u);
-      const poster=await get(e,'v2:u:'+p.by);
-      if(poster){poster.got=(poster.got||0)+1;poster.paid=(poster.paid||0)+give;await save(e,poster)}
+      if(String(b.code||'').trim().toUpperCase()!==x.code)return fail('Wrong code');
+      u.prog=u.prog||{};
+      for(const q in u.prog)if(!posts.some(r=>r.id===q))delete u.prog[q];
+      (u.prog[p.id]=u.prog[p.id]||{})[x.k]=x.code;await save(e,u);
+    }else if(path==='/proof'){
+      const p=posts.find(p=>p.id===b.id),tasks=p?.blocks.filter(x=>x.task)||[],g=u.prog?.[b.id]||{};
+      if(!p||p.by===id||!tasks.length||tasks.some(x=>!g[x.k]))return fail('Finish every code first');
+      const box=await get(e,'v2:inbox:'+p.by,[]);
+      if(box.some(m=>m.pid===p.id&&m.from===id&&m.status!=='rejected'))return fail('Proof already sent');
+      box.unshift({id:crypto.randomUUID().slice(0,8),pid:p.id,title:p.title,from:id,name:u.name,proof:tasks.map(x=>g[x.k]).join('-'),pts:tasks.reduce((a,x)=>a+x.pts,0),status:'pending',at:Date.now()});
+      await put(e,'v2:inbox:'+p.by,box.slice(0,50));
+      ctx.waitUntil(tg(e,'sendMessage',{chat_id:p.by,text:`📬 ${u.name} sent a secret code string for "${p.title}". Open Employer99 to approve.`}));
+    }else if(path==='/approve'||path==='/reject'){
+      const box=await get(e,'v2:inbox:'+id,[]),m=box.find(m=>m.id===b.mid&&m.status==='pending');
+      if(!m)return fail('Message not found');
+      if(path==='/approve'){
+        const p=posts.find(p=>p.id===m.pid),to=await get(e,'v2:u:'+m.from);
+        if(!p||!to)return fail('This post has expired');
+        const give=Math.min(m.pts,p.pool||0);
+        if(give<1)return fail('The pool is empty');
+        p.pool-=give;p.paid=(p.paid||0)+give;u.paid=(u.paid||0)+give;u.got=(u.got||0)+1;
+        to.points+=give;to.done=[...to.done,p.id];m.status='approved';
+        await put(e,'v2:posts',posts);await save(e,to);await save(e,u);
+      }else m.status='rejected';
+      await put(e,'v2:inbox:'+id,box);
     }else if(path==='/ad'){
       const day=new Date().toISOString().slice(0,10);
       if(u.day!==day){u.day=day;u.ads=0}
