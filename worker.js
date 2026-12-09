@@ -1,5 +1,5 @@
 // Employer99 worker v26. Bindings: DB (KV). Secrets: BOT_TOKEN, WEBHOOK_SECRET. Optional: CHANNEL_ID
-import {DEBUG,LAUNCH,CHANNEL} from './debug.js';
+import {DEBUG,LAUNCH,CHANNEL,POOL_DROP} from './debug.js';
 // Also set secret OWNER_ID (your Telegram user id)
 const APP='https://employer99.balandinoalex.workers.dev';
 const H={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,X-Init-Data','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
@@ -33,7 +33,7 @@ Before you open the mini app: we are onboarding new members for launch. Here is 
 1. Start: subscribe with your email on the first screen. If we are not live yet, check back soon.
 2. Feed: read posts, tap Read more, do a task, find the secret code for each task and Submit it. Then send the code string to the poster. When they approve you get the points.
 3. Post: tap + to write a title, paragraphs and tasks. Risk points, set points and a secret code per paragraph, then Publish. Posts expire after 3 days.
-4. Points: you start with 5. Watch an ad for +3 (3 a day).
+4. Points: you start with 5. Finish 10 tasks to unlock an ad for +3 (3 a day).
 5. Votes: use ‹ › to open Votes. On Fridays pick up to 3 topics, 1 point each.
 6. Perks: 3 points buys 2 extra vote boxes.
 7. Leaderboard: see the top 10 by points.
@@ -85,6 +85,27 @@ async function roundInfo(e,u,id){
   Object.values(v.picks).flat().forEach(s=>n[s]=(n[s]||0)+1);
   return{open,cap:3+(u.extra||0),mine:v.picks[id]||[],groups:GROUPS,top:open&&!DEBUG?null:Object.entries(n).sort((a,b)=>b[1]-a[1]).slice(0,5)};
 }
+async function loadPosts(e){
+  const all=await get(e,'v2:posts',[]),now=Date.now();
+  all.forEach(p=>p.at||(p.at=now));
+  const live=all.filter(p=>now-p.at<EXPIRE),gone=all.filter(p=>now-p.at>=EXPIRE);
+  if(gone.length){
+    await put(e,'v2:posts',live);
+    const add=gone.reduce((a,p)=>a+(p.pool||0),0); // unclaimed points feed the prize pool
+    if(add)await put(e,'v2:prize',(await get(e,'v2:prize',0))+add);
+  }
+  return live;
+}
+function rankOf(u,posts,id){
+  const others=posts.filter(p=>p.by!==id).flatMap(p=>p.blocks.filter(x=>x.task).map(x=>[p.id,x.k]));
+  const d=others.filter(([a,b])=>u.prog?.[a]?.[b]).length;
+  const pct=others.length?Math.round(100*d/others.length):100;
+  const base=pct<50?0:(pct>=80&&u.points>=20?2:1);
+  const pen=Math.min(2,Math.floor((Date.now()-(u.lastPost||u.at||Date.now()))/EXPIRE));
+  const lvl=Math.max(0,base-pen),active=posts.filter(p=>p.by===id).length;
+  const max=base===0?0:base===1?1:Math.min(5,Math.max(1,Math.floor(u.points/10)));
+  return{pct,color:['red','green','blue'][lvl],canPost:active<max,max,active,base};
+}
 export default{async fetch(req,e,ctx){
   if(req.method==='OPTIONS')return new Response(null,{headers:H});
   const path=new URL(req.url).pathname;
@@ -97,10 +118,11 @@ export default{async fetch(req,e,ctx){
     if(!u){
       let name=clean(t.username||t.first_name,24)||'Builder';
       if(!await claim(e,name,id)){name+='_'+id;await claim(e,name,id)}
-      u={id,name,points:5,tasks:0,done:[],day:'',ads:0,last:0};await save(e,u);
+      u={id,name,points:5,tasks:0,done:[],day:'',ads:0,last:0,at:Date.now()};await save(e,u);
       if(e.OWNER_ID)ctx.waitUntil(tg(e,'sendMessage',{chat_id:e.OWNER_ID,text:'New member: '+name}));
     }
-    const posts=(await get(e,'v2:posts',[])).filter(p=>Date.now()-(p.at||(p.at=Date.now()))<EXPIRE);
+    u.at||(u.at=Date.now());
+    const posts=await loadPosts(e);
     const fail=m=>json({error:m},400);
     const members=(await e.DB.list({prefix:'v2:u:'})).keys.map(k=>k.metadata).filter(Boolean);
     const count=Math.max(members.length,1);
@@ -110,7 +132,7 @@ export default{async fetch(req,e,ctx){
       ctx.waitUntil(tg(e,'sendMessage',{chat_id:'@'+CHANNEL,text:'🚀 Employer99 is live now!'}));
     }
     if(path==='/state'){
-      return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts:posts.map(p=>p.by===id?p:{...p,blocks:p.blocks.map(({code,...r})=>r)}),inbox:await get(e,'v2:inbox:'+id,[]),members,round:await roundInfo(e,u,id),test:DEBUG});
+      return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts:posts.map(p=>p.by===id?p:{...p,blocks:p.blocks.map(({code,...r})=>r)}),inbox:await get(e,'v2:inbox:'+id,[]),prize:await get(e,'v2:prize',0),drop:POOL_DROP,adNeed:DEBUG?0:10,rank:rankOf(u,posts,id),members,round:await roundInfo(e,u,id),test:DEBUG});
     }
     if(path==='/subscribe'){
       const email=clean(b.email,120).toLowerCase();
@@ -141,6 +163,9 @@ export default{async fetch(req,e,ctx){
       u.name=name;u.points-=5;await save(e,u);
     }else if(path==='/post'){
       const old=posts.find(p=>p.id===b.id&&p.by===id);
+      if(!old){const r=rankOf(u,posts,id);
+        if(r.base===0)return fail('Red rank: finish 50% of tasks to post ('+r.pct+'% now)');
+        if(!r.canPost)return fail('Post limit for your rank reached ('+r.max+')');}
       const stake=Math.max(0,Math.floor(+b.risk||0));
       if(stake>u.points)return fail('Not enough points');
       const blocks=(b.blocks||[]).slice(0,5).map((x,i)=>{const task=clean(x.task,200);return{k:old?.blocks[i]?.k||crypto.randomUUID().slice(0,8),text:clean(x.text,600),task,pts:task?Math.min(10,Math.max(1,Math.floor(+x.pts||1))):0,code:task?(old?.blocks[i]?.code||crypto.randomUUID().replace(/-/g,'').slice(0,8).toUpperCase()):''}}).filter(x=>x.text||x.task);
@@ -151,6 +176,7 @@ export default{async fetch(req,e,ctx){
       const i=posts.indexOf(old);
       if(old)posts[i]=p;else posts.unshift(p);
       await put(e,'v2:posts',posts.slice(0,100));
+      if(!old)u.lastPost=Date.now();
       u.points-=stake;u.staked=(u.staked||0)+stake;
       u.tasks=Math.max(0,u.tasks+blocks.filter(x=>x.task).length-(old?old.blocks.filter(x=>x.task).length:0));
       await save(e,u);
@@ -161,6 +187,7 @@ export default{async fetch(req,e,ctx){
       if(String(b.code||'').trim().toUpperCase()!==x.code)return fail('Wrong code');
       u.prog=u.prog||{};
       for(const q in u.prog)if(!posts.some(r=>r.id===q))delete u.prog[q];
+      if(!u.prog[p.id]?.[x.k])u.tc=(u.tc||0)+1;
       (u.prog[p.id]=u.prog[p.id]||{})[x.k]=x.code;await save(e,u);
     }else if(path==='/proof'){
       const p=posts.find(p=>p.id===b.id),tasks=p?.blocks.filter(x=>x.task)||[],g=u.prog?.[b.id]||{};
@@ -186,9 +213,10 @@ export default{async fetch(req,e,ctx){
     }else if(path==='/ad'){
       const day=new Date().toISOString().slice(0,10);
       if(u.day!==day){u.day=day;u.ads=0}
+      if((u.tc||0)<(DEBUG?0:10))return fail('Complete 10 tasks to unlock an ad');
       if(u.ads>=MAX_ADS)return fail('Daily ad limit reached');
       if(Date.now()-u.last<60000)return fail('Wait one minute');
-      u.ads++;u.last=Date.now();u.points+=AD;await save(e,u);
+      u.ads++;u.last=Date.now();u.points+=AD;u.tc=Math.max(0,(u.tc||0)-10);await save(e,u);
     }else if(path==='/perk'){
       if(u.points<3)return fail('The pack costs 3 points');
       u.points-=3;u.extra=(u.extra||0)+2;await save(e,u);
