@@ -8,7 +8,7 @@ const COST=1,REWARD=2,AD=3,MAX_ADS=3;
 const json=(d,s=200)=>Response.json(d,{status:s,headers:H});
 const get=(e,k,d)=>e.DB.get(k,'json').then(v=>v??d);
 const put=(e,k,v,o)=>e.DB.put(k,JSON.stringify(v),o);
-const save=(e,u)=>put(e,'v2:u:'+u.id,u,{metadata:{id:u.id,n:u.name,p:u.points,t:u.tasks}});
+const save=(e,u)=>put(e,'v2:u:'+u.id,u,{metadata:{id:u.id,n:u.name,p:u.points,t:u.tasks,g:u.got||0}});
 const clean=(s,n)=>String(s||'').trim().slice(0,n);
 const hmac=async(key,msg)=>{const k=await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign']);return new Uint8Array(await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(msg)))};
 async function auth(req,e){
@@ -16,7 +16,7 @@ async function auth(req,e){
   const str=[...q].map(([k,v])=>k+'='+v).sort().join('\n');
   const key=await hmac(new TextEncoder().encode('WebAppData'),e.BOT_TOKEN);
   const hex=[...await hmac(key,str)].map(b=>b.toString(16).padStart(2,'0')).join('');
-  if(hex!==hash||Date.now()/1000-Number(q.get('auth_date'))>86400)return null;
+  if(hex!==hash||Date.now()/1000-q.get('auth_date')>86400)return null;
   return JSON.parse(q.get('user'));
 }
 async function claim(e,name,id){
@@ -32,8 +32,8 @@ Before you open the mini app: we are onboarding new members for launch. Here is 
 2. Feed: read posts, tap Read more, do a task, tick the box and Submit. It costs 1 point and gives back 2.
 3. Post: tap + to write a title, paragraphs and tasks, then Publish.
 4. Points: you start with 5. Watch an ad for +3 (3 a day).
-5. Votes: use �� › to open Votes. You get 2 votes, 1 point each.
-6. Perks: 3 points buys 2 extra votes.
+5. Votes: use ‹ › to open Votes. On Fridays pick up to 3 topics, 1 point each.
+6. Perks: 3 points buys 2 extra vote boxes.
 7. Leaderboard: see the top 10 by points.
 8. Members: ☰ shows profiles, with Task / No task sorting.
 9. Settings: ⚙️ in Members. Rename (5 points), background, typewriter and glow name.`;
@@ -53,34 +53,34 @@ async function tagged(e,ctx,raw){
   ctx.waitUntil(broadcast(e,kind+body));
 }
 async function webhook(req,e,ctx){
-  if(!e.WEBHOOK_SECRET||req.headers.get('X-Telegram-Bot-Api-Secret-Token')!==e.WEBHOOK_SECRET){
-    console.warn('Telegram webhook rejected: missing or mismatched secret');
-    return json({},403);
-  }
-  let x;
-  try{x=await req.json()}catch(err){console.error('Telegram webhook JSON parse failed',err);return json({error:'Invalid JSON'},400)}
-  const m=x.message,c=x.channel_post;
-  console.log('Telegram webhook update',JSON.stringify({update_id:x.update_id,has_message:!!m,has_channel_post:!!c,private_chat:m?.chat?.type==='private',message_text:m?.text,channel_username:c?.chat?.username,channel_id:c?.chat?.id,message_id:c?.message_id,sender_id:m?.from?.id}));
+  if(!e.WEBHOOK_SECRET||req.headers.get('X-Telegram-Bot-Api-Secret-Token')!==e.WEBHOOK_SECRET)return json({},403);
+  const x=await req.json(),m=x.message,c=x.channel_post;
   if(m?.chat.type==='private'&&m.text){
     const hit=m.text.match(TAG);
     if(/^\/(start|guide)/.test(m.text)){
       await put(e,'v2:sub:'+m.chat.id,1);
       await say(e,m.chat.id,await e.DB.get('v2:guide')||GUIDE);
-    }else if(hit&&hit[1].toLowerCase().startsWith('t')&&String(m.from.id)===e.OWNER_ID){
-      console.log('Owner test tag received',JSON.stringify({sender_id:m.from.id,tag:hit[1],text:m.text.slice(0,200)}));
-      await tagged(e,ctx,m.text);
-    }else if(hit){console.warn('Tagged owner command ignored: sender is not OWNER_ID')}
+    }else if(hit&&hit[1].toLowerCase().startsWith('t')&&String(m.from.id)===e.OWNER_ID)await tagged(e,ctx,m.text);
   }
   if(c&&c.chat.username?.toLowerCase()===CHANNEL){
-    console.log('Matching channel post received',JSON.stringify({channel:c.chat.username,message_id:c.message_id,text:(c.text||c.caption||'').slice(0,200)}));
     const raw=(c.text||c.caption||'').trim();
     if(TAG.test(raw))await tagged(e,ctx,raw);
     else{
       const link=`\nhttps://t.me/${c.chat.username}/${c.message_id}`;
       ctx.waitUntil(broadcast(e,'🔔 New post in '+c.chat.title+link));
     }
-  }else if(c){console.warn('Channel post ignored: channel username mismatch',JSON.stringify({received:c.chat?.username,configured:CHANNEL}))}
+  }
   return json({ok:true});
+}
+const GROUPS={Ads:['Ad networks','Ad placement','Ad earnings'],'In-app purchases':['Stars payments','Product setup','Refunds'],Economy:['Points design','Reward pools','Anti-cheat'],Crypto:['Wallet login','Payouts','Token basics'],Games:['Game loops','Leaderboards','Daily rewards'],Hosting:['Cloudflare Workers','GitHub Pages','Domains']};
+const SUBS=Object.entries(GROUPS).flatMap(([g,a])=>a.map(s=>g+': '+s));
+const fri=()=>{const d=new Date();d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+2)%7));return d.toISOString().slice(0,10)};
+const isOpen=()=>DEBUG||new Date().getUTCDay()===5;
+async function votesDoc(e){let v=await get(e,'v2:votes2',{round:'',picks:{}});if(v.round!==fri()&&isOpen())v={round:fri(),picks:{}};return v}
+async function roundInfo(e,u,id){
+  const v=await votesDoc(e),open=isOpen(),n={};
+  Object.values(v.picks).flat().forEach(s=>n[s]=(n[s]||0)+1);
+  return{open,cap:3+(u.extra||0),mine:v.picks[id]||[],groups:GROUPS,top:open&&!DEBUG?null:Object.entries(n).sort((a,b)=>b[1]-a[1]).slice(0,5)};
 }
 export default{async fetch(req,e,ctx){
   if(req.method==='OPTIONS')return new Response(null,{headers:H});
@@ -97,7 +97,7 @@ export default{async fetch(req,e,ctx){
       u={id,name,points:5,tasks:0,done:[],day:'',ads:0,last:0};await save(e,u);
       if(e.OWNER_ID)ctx.waitUntil(tg(e,'sendMessage',{chat_id:e.OWNER_ID,text:'New member: '+name}));
     }
-    const posts=await get(e,'v2:posts',[]),votes=await get(e,'v2:votes',{});
+    const posts=await get(e,'v2:posts',[]);
     const fail=m=>json({error:m},400);
     const members=(await e.DB.list({prefix:'v2:u:'})).keys.map(k=>k.metadata).filter(Boolean);
     const count=Math.max(members.length,1);
@@ -107,7 +107,7 @@ export default{async fetch(req,e,ctx){
       ctx.waitUntil(tg(e,'sendMessage',{chat_id:'@'+CHANNEL,text:'🚀 Employer99 is live now!'}));
     }
     if(path==='/state'){
-      return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts,members,votes:TOPICS.map(n=>({n,c:(votes[n]||[]).length,mine:(votes[n]||[]).includes(id)}))});
+      return json({live,count:DEBUG?LAUNCH:count,need:LAUNCH,user:u,posts,members,round:await roundInfo(e,u,id),test:DEBUG});
     }
     if(path==='/subscribe'){
       const email=clean(b.email,120).toLowerCase();
@@ -122,6 +122,11 @@ export default{async fetch(req,e,ctx){
         ]));
       }
       return json({ok:true});
+    }
+    if(path==='/survey'){
+      const a=b.a;
+      if(!Array.isArray(a)||a.length!==5||a.some(n=>![0,1,2].includes(n)))return fail('Answer all 5 questions');
+      u.survey=a;await save(e,u);return json({ok:true});
     }
     if(!live)return fail('Waiting for members to join');
     if(path==='/rename'){
@@ -148,6 +153,8 @@ export default{async fetch(req,e,ctx){
       if(u.done.includes(key))return fail('Already completed');
       if(u.points<COST)return fail('Watch an ad to get points');
       u.points+=REWARD-COST;u.done.push(key);await save(e,u);
+      const poster=await get(e,'v2:u:'+p.by);
+      if(poster){poster.got=(poster.got||0)+1;await save(e,poster)}
     }else if(path==='/ad'){
       const day=new Date().toISOString().slice(0,10);
       if(u.day!==day){u.day=day;u.ads=0}
@@ -158,17 +165,14 @@ export default{async fetch(req,e,ctx){
       if(u.points<3)return fail('The pack costs 3 points');
       u.points-=3;u.extra=(u.extra||0)+2;await save(e,u);
     }else if(path==='/vote'){
-      if(!TOPICS.includes(b.topic))return fail('Unknown topic');
-      const v=votes[b.topic]||[];
-      if(v.includes(id))return fail('Already voted for this');
-      if(Object.values(votes).filter(a=>a.includes(id)).length<2){
-        if(u.points<1)return fail('A vote costs 1 point');
-        u.points--;
-      }else if(u.extra>0)u.extra--;
-      else return fail('No votes left. Get a vote pack in Perks');
-      await save(e,u);votes[b.topic]=[...v,id];
-      await put(e,'v2:votes',votes);
+      if(!isOpen())return fail('Voting opens on Friday');
+      const v=await votesDoc(e),picks=[...new Set(b.picks||[])],cap=3+(u.extra||0);
+      if(v.picks[id]&&!DEBUG)return fail('You already voted this round');
+      if(!picks.length||picks.length>cap||picks.some(x=>!SUBS.includes(x)))return fail('Pick up to '+cap+' topics');
+      if(u.points<picks.length)return fail('Each vote costs 1 point');
+      u.points-=picks.length;u.extra=0;v.picks[id]=picks;
+      await save(e,u);await put(e,'v2:votes2',v);
     }else return json({error:'Not found'},404);
     return json({ok:true});
-  }catch(err){console.error('Employer99 Worker exception',err?.stack||String(err));return json({error:'Server error'},500)}
+  }catch(err){return json({error:'Server error'},500)}
 }};
