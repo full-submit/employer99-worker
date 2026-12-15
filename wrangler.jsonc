@@ -6,12 +6,12 @@
     "ALLOWED_ORIGIN": "https://full-submit.github.io",
     "SITE_URL": "https://full-submit.github.io/employer99.github.io/",
     "BOT_USERNAME": "Employer99_bot",
-    "ADMIN_ID": "PASTE_YOUR_TELEGRAM_ID_HERE",
+    "ADMIN_ID": "9278466905:AAEFJtodA3r1fhoFwyLueABW_JnhNbnfTSM",
     "FAKE": "1",
     "AD_POINTS": "10",
     "AD_DAILY": "20"
   },
   "kv_namespaces": [
-    { "binding": "DB", "id": "PASTE_YOUR_KV_NAMESPACE_ID_HERE" }
+    { "binding": "DB", "id": "0018f40539484cc2a356b9c68aaf413c" }
   ]
 }
