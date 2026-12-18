@@ -1,5 +1,6 @@
 const RANK_POINTS = [40, 25, 15, 5];
 const WEEKLY_TRIES_MAX = 3;
+const AD_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
 const DEFAULT_SPLASH_IMAGE =
   "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg";
@@ -10,6 +11,7 @@ const SEED_MEMBERS = [
     photoUrl: "https://t.me/i/userpic/320/don_vance.jpg",
     adsWatched: 12,
     weeklyTries: WEEKLY_TRIES_MAX,
+    lastAdAt: 0,
     weekKey: "",
     points: 1820,
     year: 2026,
@@ -55,6 +57,14 @@ function parseUsername(initDataHeader) {
 function getMaxTries(env) {
   const n = Number(env && env.WEEKLY_TRIES_MAX);
   return Number.isInteger(n) && n > 0 ? n : WEEKLY_TRIES_MAX;
+}
+
+function getCooldownMs(env) {
+  const minutes = Number(env && env.AD_COOLDOWN_MINUTES);
+  if (Number.isFinite(minutes) && minutes >= 0) {
+    return minutes * 60 * 1000;
+  }
+  return AD_COOLDOWN_MS;
 }
 
 function getKvBinding(env) {
@@ -133,6 +143,7 @@ function normalizeMember(map, username, maxTries) {
       photoUrl: `https://t.me/i/userpic/320/${encodeURIComponent(username)}.jpg`,
       adsWatched: 0,
       weeklyTries: maxTries,
+      lastAdAt: 0,
       weekKey: wk,
       points: 0,
       year: yr,
@@ -142,6 +153,9 @@ function normalizeMember(map, username, maxTries) {
 
   const m = map.get(username);
   m.calendar = m.calendar || {};
+  if (typeof m.lastAdAt !== "number") {
+    m.lastAdAt = 0;
+  }
   if (m.weekKey !== wk) {
     m.weekKey = wk;
     m.weeklyTries = maxTries;
@@ -207,6 +221,7 @@ export default {
     const url = new URL(request.url);
     const path = normalizePath(url.pathname);
     const maxTries = getMaxTries(env);
+    const cooldownMs = getCooldownMs(env);
 
     if (path === "/" || path === "/index.html") {
       return new Response(HTML_PAGE, {
@@ -242,6 +257,7 @@ export default {
         adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
         adsgramDebug: String((env && env.ADSGRAM_DEBUG) || "false") === "true",
         maxWeeklyTries: maxTries,
+        cooldownMs,
         dbBinding: env && env.DB ? "DB" : null,
         kvBound,
         d1Bound,
@@ -287,6 +303,7 @@ export default {
       const membersMap = await loadAllMembers(env);
       return Response.json({
         maxWeeklyTries: maxTries,
+        cooldownMs,
         members: Array.from(membersMap.values())
       });
     }
@@ -297,6 +314,35 @@ export default {
         prizePool: (env && env.PRIZE_POOL) || "$2,500",
         maxWeeklyTries: maxTries,
         leaders: buildLeaders(membersMap)
+      });
+    }
+
+    if (path === "/api/ad/reward" && request.method === "GET") {
+      const telegramId = (url.searchParams.get("userid") || url.searchParams.get("userId") || "").trim();
+      if (!telegramId) {
+        return Response.json({ ok: false, error: "Missing userid" }, { status: 400 });
+      }
+      const membersMap = await loadAllMembers(env);
+      const username = `tg_${telegramId}`;
+      const member = normalizeMember(membersMap, username, maxTries);
+      const nowMs = Date.now();
+
+      if (member.weeklyTries < maxTries) {
+        member.lastAdAt = nowMs;
+        member.weeklyTries += 1;
+        member.adsWatched += 1;
+        const mk = currentMonthKey();
+        member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
+        member.calendar[mk].ads += 1;
+        await saveAllMembers(env, membersMap);
+      }
+
+      return Response.json({
+        ok: true,
+        userid: telegramId,
+        triesLeft: member.weeklyTries,
+        maxWeeklyTries: maxTries,
+        nextAdAt: member.lastAdAt + cooldownMs
       });
     }
 
@@ -317,6 +363,24 @@ export default {
         );
       }
 
+      const nowMs = Date.now();
+      const elapsedMs = member.lastAdAt ? nowMs - member.lastAdAt : cooldownMs;
+      if (elapsedMs < cooldownMs) {
+        const remainingMs = cooldownMs - elapsedMs;
+        return Response.json(
+          {
+            ok: false,
+            error: "Ad cooldown active",
+            cooldownRemainingMs: remainingMs,
+            nextAdAt: member.lastAdAt + cooldownMs,
+            triesLeft: member.weeklyTries,
+            maxWeeklyTries: maxTries
+          },
+          { status: 429 }
+        );
+      }
+
+      member.lastAdAt = nowMs;
       member.weeklyTries += 1;
       member.adsWatched += 1;
       const mk = currentMonthKey();
@@ -328,7 +392,10 @@ export default {
         ok: true,
         triesLeft: member.weeklyTries,
         maxWeeklyTries: maxTries,
-        adsWatched: member.adsWatched
+        adsWatched: member.adsWatched,
+        lastAdAt: member.lastAdAt,
+        cooldownRemainingMs: cooldownMs,
+        nextAdAt: member.lastAdAt + cooldownMs
       });
     }
 
@@ -392,6 +459,7 @@ const HTML_PAGE = `<!DOCTYPE html>
     #browser-telegram-notice { display:none; margin-top:16px; max-width:360px; line-height:1.5; color:#e2e8f0; }
     .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); }
     .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 13px; font-weight:600; cursor:pointer; }
+    .btn:disabled { opacity:0.6; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
     .prize-pool { text-align:right; line-height:1.2; }
     .prize-pool span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; }
@@ -519,10 +587,40 @@ const MAFIA_SURVEY = [
   { q: "Winter storm blocks mountain passes for two weeks", opts: ["Stock regional depots early and pause long hauls", "Shift distribution to coastal rail lines instead", "Offer discounts to buyers accepting delayed dates", "Wait out weather before scheduling next drop"] },
   { q: "Final succession vote arrives with tied family houses", opts: ["Call unanimous council oath honoring legacy rules", "Split operational spheres evenly under one banner", "Appoint neutral elder as temporary acting boss", "Hold revote after cooling off period ends"] }
 ];
-const state = { index:0, points:0, triesLeft:3, maxTries:3, answers:[], year:new Date().getFullYear(), members:[], user:null };
+const state = { index:0, points:0, triesLeft:3, maxTries:3, nextAdAt:0, answers:[], year:new Date().getFullYear(), members:[], user:null };
 let adsgramController = null;
 function isInsideTelegram() { const tg = window.Telegram && window.Telegram.WebApp; return Boolean(tg && ((tg.initData && tg.initData.length > 0) || (tg.initDataUnsafe && tg.initDataUnsafe.user))); }
 function getInitData() { return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || ""; }
+function cooldownStorageKey() {
+  const uname = (state.user && state.user.username) || "guest";
+  return \`mafia_ad_next_\${uname}\`;
+}
+function formatCooldown(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return \`\${String(h).padStart(2, "0")}:\${String(m).padStart(2, "0")}:\${String(s).padStart(2, "0")}\`;
+}
+function syncAdButtonState() {
+  const btn = document.getElementById("watch-ad-btn");
+  if (!btn) return;
+  const savedNext = Number(localStorage.getItem(cooldownStorageKey()) || 0);
+  if (savedNext > state.nextAdAt) state.nextAdAt = savedNext;
+  const remainingMs = Math.max(0, state.nextAdAt - Date.now());
+  if (state.triesLeft >= state.maxTries) {
+    btn.disabled = true;
+    btn.textContent = \`Weekly Cap (\${state.triesLeft}/\${state.maxTries})\`;
+    return;
+  }
+  if (remainingMs > 0) {
+    btn.disabled = true;
+    btn.textContent = \`Cooldown \${formatCooldown(remainingMs)}\`;
+    return;
+  }
+  btn.disabled = false;
+  btn.textContent = "Watch Ad (+1 Try)";
+}
 function getAdsgramController(blockId, debug = false) {
   if (!blockId || !window.Adsgram || typeof window.Adsgram.init !== "function") return null;
   if (!adsgramController) adsgramController = window.Adsgram.init({ blockId: String(blockId), debug: Boolean(debug), debugConsole: Boolean(debug) });
@@ -546,9 +644,20 @@ function fadeToNext(cb) { const card = document.getElementById("survey-view"); c
 async function loadMembersAndLeaderboard() {
   try {
     const [mRes, lRes] = await Promise.all([fetch("/api/members"), fetch("/api/leaderboard")]);
-    if (mRes.ok) { const mData = await mRes.json(); state.members = mData.members || []; if (mData.maxWeeklyTries) state.maxTries = mData.maxWeeklyTries; renderMembersDrawer(); }
-    if (lRes.ok) { const lData = await lRes.json(); document.getElementById("prize-pool-amount").textContent = lData.prizePool || "$2,500"; if (lData.maxWeeklyTries) state.maxTries = lData.maxWeeklyTries; renderLeaderboard(lData.leaders || []); }
+    if (mRes.ok) {
+      const mData = await mRes.json();
+      state.members = mData.members || [];
+      if (mData.maxWeeklyTries) state.maxTries = mData.maxWeeklyTries;
+      renderMembersDrawer();
+    }
+    if (lRes.ok) {
+      const lData = await lRes.json();
+      document.getElementById("prize-pool-amount").textContent = lData.prizePool || "$2,500";
+      if (lData.maxWeeklyTries) state.maxTries = lData.maxWeeklyTries;
+      renderLeaderboard(lData.leaders || []);
+    }
     document.getElementById("tries-max").textContent = String(state.maxTries);
+    syncAdButtonState();
   } catch (e) { console.error("Sync error:", e); }
 }
 function renderMembersDrawer() {
@@ -593,6 +702,7 @@ async function handleSubmitAnswer() {
   const res = await fetch("/api/survey/submit", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() }, body: JSON.stringify({ answers: state.answers, points: state.points }) });
   const data = await res.json().catch(() => ({}));
   if (typeof data.triesLeft === "number") { state.triesLeft = data.triesLeft; document.getElementById("tries-left").textContent = String(state.triesLeft); }
+  syncAdButtonState();
   fadeToNext(() => {
     document.getElementById("survey-view").style.display = "none"; document.getElementById("leaderboard-view").style.display = "block";
     document.getElementById("final-summary").textContent = \`Survey complete. You scored \${data.points ?? state.points} pts. Weekly tries remaining: \${state.triesLeft} / \${state.maxTries}.\`;
@@ -600,20 +710,34 @@ async function handleSubmitAnswer() {
   });
 }
 async function handleWatchAd() {
+  syncAdButtonState();
   const btn = document.getElementById("watch-ad-btn");
-  if (btn) btn.disabled = true;
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
   try {
     const cfgRes = await fetch("/api/config").catch(() => null);
     const cfg = cfgRes && cfgRes.ok ? await cfgRes.json().catch(() => ({})) : {};
     const controller = getAdsgramController(cfg.adsgramBlockId, cfg.adsgramDebug);
-    if (controller) await controller.show();
+    if (!controller) return;
+    await controller.show();
     const res = await fetch("/api/ad/claim", { method: "POST", headers: { "X-Telegram-Init-Data": getInitData() } });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && typeof data.triesLeft === "number") { state.triesLeft = data.triesLeft; document.getElementById("tries-left").textContent = String(state.triesLeft); await loadMembersAndLeaderboard(); }
+    if (res.status === 429 && typeof data.nextAdAt === "number") {
+      state.nextAdAt = data.nextAdAt;
+      localStorage.setItem(cooldownStorageKey(), String(data.nextAdAt));
+    } else if (res.ok && typeof data.triesLeft === "number") {
+      state.triesLeft = data.triesLeft;
+      document.getElementById("tries-left").textContent = String(state.triesLeft);
+      if (typeof data.nextAdAt === "number") {
+        state.nextAdAt = data.nextAdAt;
+        localStorage.setItem(cooldownStorageKey(), String(data.nextAdAt));
+      }
+      await loadMembersAndLeaderboard();
+    }
   } catch (err) {
-    console.warn("AdsGram ad skipped or failed:", err);
+    console.warn("AdsGram ad skipped or inactive:", err);
   } finally {
-    if (btn) btn.disabled = false;
+    syncAdButtonState();
   }
 }
 async function bootApp() {
@@ -621,7 +745,7 @@ async function bootApp() {
   const legacyBtn = document.getElementById("telegram-login-btn"); if (legacyBtn) legacyBtn.remove();
   if (!isInsideTelegram()) { if (notice) { notice.style.display = "block"; notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter."; } return; }
   const tg = window.Telegram.WebApp; tg.ready(); tg.expand(); state.user = tg.initDataUnsafe?.user || null;
-  await loadMembersAndLeaderboard(); renderQuestion(); initSwipeDrawer(); splash.classList.add("hidden"); appRoot.style.display = "block";
+  await loadMembersAndLeaderboard(); renderQuestion(); initSwipeDrawer(); syncAdButtonState(); setInterval(syncAdButtonState, 1000); splash.classList.add("hidden"); appRoot.style.display = "block";
 }
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-drawer-btn").addEventListener("click", () => setDrawerOpen(true));
