@@ -155,7 +155,7 @@ export default {
 
 const SPLASH_BG_JS = `/* Replace imageUrl with your GitHub image URL */
 export const SPLASH_BG_CONFIG = {
-  imageUrl: "https://raw.githubusercontent.com/<owner>/<repo>/<branch>/assets/employer99-splash.png",
+  imageUrl: "https://raw.githubusercontent.com/full-submit/employer99.github.io/main/1797590674120.jpg",
   overlayColor: "rgba(6, 14, 34, 0.72)",
   position: "center center",
   size: "cover",
