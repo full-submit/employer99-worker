@@ -539,15 +539,15 @@ const HTML_PAGE = `<!DOCTYPE html>
     .member-card { display:flex; align-items:center; gap:12px; padding:10px; margin-bottom:10px; border-radius:14px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
     .member-avatar { width:52px; height:52px; border-radius:14px; object-fit:cover; background:#24344d; flex-shrink:0; }
     .container { max-width:680px; margin:0 auto; padding:18px 16px 32px; }
-    .status-bar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-bottom:16px; padding:12px 14px; border-radius:12px; background:var(--panel); border:1px solid var(--border); font-size:14px; }
+    .status-bar { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:16px; padding:12px 14px; border-radius:12px; background:var(--panel); border:1px solid var(--border); font-size:14px; }
+    .score-block { display:flex; flex-direction:column; gap:6px; }
+    .channel-inline-link { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4); color:var(--text); font-size:12px; font-weight:600; text-decoration:none; width:fit-content; }
+    .channel-inline-thumb { width:18px; height:18px; border-radius:50%; object-fit:cover; flex-shrink:0; }
     .survey-card { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:20px; opacity:1; transform:translateY(0); transition:opacity 0.35s ease, transform 0.35s ease; }
     .survey-card.fade-out { opacity:0; transform:translateY(-10px); }
     .option-item { display:flex; align-items:flex-start; gap:12px; padding:12px; margin:10px 0; border-radius:12px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
     .option-item input[type="checkbox"] { width:18px; height:18px; margin-top:2px; accent-color:var(--accent); }
     .leader-row { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; margin-bottom:8px; border-radius:12px; background:var(--card); border:1px solid var(--border); }
-    .footer-channel { max-width:680px; margin:0 auto 36px; padding:0 16px; }
-    .footer-channel-card { display:flex; align-items:center; gap:14px; padding:12px 14px; border-radius:14px; background:var(--panel); border:1px solid var(--border); text-decoration:none; color:var(--text); }
-    .footer-channel-img { width:56px; height:56px; border-radius:12px; object-fit:cover; flex-shrink:0; background:#24344d; }
     .modal { position:fixed; inset:0; z-index:90; display:none; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.72); }
     .modal.open { display:flex; }
     .modal-box { width:100%; max-width:520px; max-height:82vh; overflow-y:auto; background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:18px; }
@@ -591,7 +591,13 @@ const HTML_PAGE = `<!DOCTYPE html>
       <div id="stage-notice-banner" class="stage-banner">Loading stage status...</div>
       <div class="status-bar">
         <div>Weekly Tries Left: <strong id="tries-left">3</strong> / <strong id="tries-max">3</strong></div>
-        <div>Current Score: <strong id="session-points">0</strong> pts</div>
+        <div class="score-block">
+          <div>Current Score: <strong id="session-points">0</strong> pts</div>
+          <a id="whisper-channel-link" class="channel-inline-link" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
+            <img id="whisper-channel-img" class="channel-inline-thumb" src="/api/splash-image" alt="Whisper Channels" />
+            <span>Whisper Channels</span>
+          </a>
+        </div>
         <button id="watch-ad-btn" class="btn btn-gold">Watch Ad (+1 Try)</button>
       </div>
       <section id="survey-view" class="survey-card">
@@ -616,15 +622,6 @@ const HTML_PAGE = `<!DOCTYPE html>
         </div>
       </section>
     </main>
-    <footer class="footer-channel">
-      <a id="footer-channel-link" class="footer-channel-card" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
-        <img id="footer-channel-img" class="footer-channel-img" src="/api/splash-image" alt="Whisper Channels" />
-        <div>
-          <div style="font-weight:700;color:var(--accent);">Whisper Channels</div>
-          <div style="font-size:12px;color:var(--muted);">Open official Telegram channel</div>
-        </div>
-      </a>
-    </footer>
   </div>
   <div id="calendar-modal" class="modal">
     <div class="modal-box">
@@ -790,8 +787,8 @@ function applyStageNotices() {
         ? \`Syndicate BETA (\${count}/15) — Prize Pool coming soon.\`
         : \`Syndicate onboarding (\${count}/5 Beta • \${count}/15 Prize Pool).\`;
   }
-  const footerChannel = document.getElementById("footer-channel-link");
-  if (footerChannel && state.channelUrl) footerChannel.href = state.channelUrl;
+  const channelLink = document.getElementById("whisper-channel-link");
+  if (channelLink && state.channelUrl) channelLink.href = state.channelUrl;
 }
 function getAdsgramController(blockId, debug = false) {
   if (!blockId || !window.Adsgram || typeof window.Adsgram.init !== "function") return null;
