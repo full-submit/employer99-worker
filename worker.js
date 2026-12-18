@@ -515,110 +515,110 @@ const HTML_PAGE = `<!DOCTYPE html>
   <style>
     :root { --bg:#070b14; --panel:#101827; --card:#162235; --text:#f3f6fb; --muted:#9fb0c9; --accent:#d4af37; --border:rgba(255,255,255,0.12); }
     * { box-sizing:border-box; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
-    body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow-x:hidden; }
-    a.btn, button.btn, .menu-btn { text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
-    #splash-screen { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; background-color:#0b1936; transition:opacity 0.35s ease; }
-    #splash-screen.minimized { position:relative; inset:auto; z-index:20; padding:14px 16px; border-bottom:1px solid var(--border); flex-direction:row; justify-content:space-between; gap:12px; text-align:left; }
-    #splash-screen.minimized h1 { margin:0; font-size:16px; }
-    #splash-screen.minimized p { margin:2px 0 0; font-size:12px; }
-    #browser-telegram-notice { display:none; margin-top:16px; max-width:360px; line-height:1.5; color:#e2e8f0; }
-    .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); flex-wrap:wrap; }
-    .header-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-    .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 12px; font-weight:600; cursor:pointer; white-space:nowrap; }
+    html, body { margin:0; padding:0; width:100%; height:100dvh; overflow:hidden; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+    button, a, input[type="checkbox"], label.option-item { -webkit-user-select:auto; user-select:auto; }
+    a.btn, button.btn, .menu-btn { text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:5px; }
+    #splash-screen { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; background-color:#0b1936; transition:opacity 0.45s ease, visibility 0.45s ease; }
+    #splash-screen.splash-hidden { opacity:0; visibility:hidden; pointer-events:none; }
+    .typewriter-text { margin:0; font-size:28px; font-weight:800; color:var(--accent); min-height:38px; border-right:2px solid var(--accent); padding-right:5px; white-space:nowrap; }
+    #splash-status { margin:10px 0 0; font-size:13px; color:#e2e8f0; }
+    #browser-telegram-notice { display:none; margin-top:14px; max-width:340px; line-height:1.45; color:#e2e8f0; font-size:13px; }
+    #app-root { display:none; height:100dvh; flex-direction:column; overflow:hidden; }
+    .top-header { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:rgba(16,24,39,0.96); border-bottom:1px solid var(--border); }
+    .header-actions { display:flex; align-items:center; gap:6px; flex-wrap:nowrap; }
+    .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:9px; padding:7px 9px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }
     .btn.active-tab { border-color:var(--accent); color:var(--accent); }
     .btn:disabled { opacity:0.6; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
-    .prize-pool { text-align:right; line-height:1.2; }
-    .prize-pool span { display:block; font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; }
-    .prize-pool strong { font-size:15px; color:var(--accent); }
-    .stage-banner { margin-bottom:14px; padding:10px 14px; border-radius:12px; background:var(--panel); border:1px solid rgba(212,175,55,0.35); color:var(--text); font-size:13px; }
+    .prize-pool { text-align:right; line-height:1.15; flex-shrink:0; }
+    .prize-pool span { display:block; font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em; }
+    .prize-pool strong { font-size:13px; color:var(--accent); }
+    .container { flex:1; width:100%; max-width:680px; margin:0 auto; padding:8px 10px 10px; display:flex; flex-direction:column; gap:7px; overflow:hidden; }
+    .stage-banner { flex-shrink:0; padding:6px 10px; border-radius:10px; background:var(--panel); border:1px solid rgba(212,175,55,0.35); color:var(--text); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; }
+    .action-bar-row { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:nowrap; padding:7px 8px; border-radius:10px; background:var(--panel); border:1px solid var(--border); }
+    .action-bar-row > * { flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11px; text-align:center; }
+    .stat-pill { color:var(--text); font-weight:600; padding:6px 4px; background:var(--card); border:1px solid var(--border); border-radius:9px; }
+    .channel-inline-link { display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:6px 6px; border-radius:9px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4); color:var(--text); font-weight:600; text-decoration:none; }
+    .channel-inline-thumb { width:15px; height:15px; border-radius:50%; object-fit:cover; flex-shrink:0; }
+    .score-strip { flex-shrink:0; display:flex; justify-content:space-between; align-items:center; padding:4px 8px; font-size:12px; color:var(--muted); }
+    .score-strip strong { color:var(--accent); }
+    .survey-card { flex:1; display:flex; flex-direction:column; justify-content:space-between; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:12px; overflow:hidden; opacity:1; transform:translateY(0); transition:opacity 0.25s ease, transform 0.25s ease; }
+    .survey-card.fade-out { opacity:0; transform:translateY(-6px); }
+    #question-text { margin:4px 0 8px; font-size:16px; line-height:1.3; }
+    #options-list { flex:1; display:flex; flex-direction:column; justify-content:center; gap:6px; overflow:hidden; }
+    .option-item { display:flex; align-items:center; gap:9px; padding:8px 10px; margin:0; border-radius:10px; background:var(--card); border:1px solid var(--border); cursor:pointer; font-size:13px; line-height:1.25; }
+    .option-item input[type="checkbox"] { width:16px; height:16px; flex-shrink:0; accent-color:var(--accent); }
+    #leaderboard-list { flex:1; overflow-y:auto; padding-right:2px; }
+    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:9px 11px; margin-bottom:6px; border-radius:10px; background:var(--card); border:1px solid var(--border); font-size:13px; }
     .drawer-backdrop { position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:60; display:none; }
     .drawer-backdrop.open { display:block; }
-    .member-drawer { position:fixed; top:0; left:0; bottom:0; width:min(84vw,340px); background:var(--panel); border-right:1px solid var(--border); z-index:70; padding:16px; overflow-y:auto; transform:translateX(-100%); transition:transform 0.22s ease; touch-action:pan-y; }
+    .member-drawer { position:fixed; top:0; left:0; bottom:0; width:min(84vw,320px); background:var(--panel); border-right:1px solid var(--border); z-index:70; padding:14px; overflow-y:auto; transform:translateX(-100%); transition:transform 0.22s ease; }
     .member-drawer.open { transform:translateX(0); }
-    .member-card { display:flex; align-items:center; gap:12px; padding:10px; margin-bottom:10px; border-radius:14px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
-    .member-avatar { width:52px; height:52px; border-radius:14px; object-fit:cover; background:#24344d; flex-shrink:0; }
-    .container { max-width:680px; margin:0 auto; padding:18px 16px 32px; }
-    .status-bar { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:16px; padding:12px 14px; border-radius:12px; background:var(--panel); border:1px solid var(--border); font-size:14px; }
-    .score-block { display:flex; flex-direction:column; gap:6px; }
-    .channel-inline-link { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4); color:var(--text); font-size:12px; font-weight:600; text-decoration:none; width:fit-content; }
-    .channel-inline-thumb { width:18px; height:18px; border-radius:50%; object-fit:cover; flex-shrink:0; }
-    .survey-card { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:20px; opacity:1; transform:translateY(0); transition:opacity 0.35s ease, transform 0.35s ease; }
-    .survey-card.fade-out { opacity:0; transform:translateY(-10px); }
-    .option-item { display:flex; align-items:flex-start; gap:12px; padding:12px; margin:10px 0; border-radius:12px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
-    .option-item input[type="checkbox"] { width:18px; height:18px; margin-top:2px; accent-color:var(--accent); }
-    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; margin-bottom:8px; border-radius:12px; background:var(--card); border:1px solid var(--border); }
+    .member-card { display:flex; align-items:center; gap:10px; padding:9px; margin-bottom:8px; border-radius:12px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
+    .member-avatar { width:46px; height:46px; border-radius:12px; object-fit:cover; background:#24344d; flex-shrink:0; }
     .modal { position:fixed; inset:0; z-index:90; display:none; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.72); }
     .modal.open { display:flex; }
-    .modal-box { width:100%; max-width:520px; max-height:82vh; overflow-y:auto; background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:18px; }
-    .calendar-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:12px; }
-    .month-cell { padding:10px 12px; border-radius:12px; background:var(--card); border:1px solid var(--border); font-size:13px; }
+    .modal-box { width:100%; max-width:480px; max-height:80vh; overflow-y:auto; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px; }
+    .calendar-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:10px; }
+    .month-cell { padding:8px 10px; border-radius:10px; background:var(--card); border:1px solid var(--border); font-size:12px; }
   </style>
 </head>
 <body>
   <div id="splash-screen">
-    <div id="splash-content">
-      <h1>Mafia's Online</h1>
-      <p id="splash-status">Loading syndicate briefing...</p>
-    </div>
-    <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;">
-      <button id="enter-app-btn" class="btn btn-gold" style="display:none;">Enter Syndicate</button>
-    </div>
+    <h1 id="splash-typewriter" class="typewriter-text"></h1>
+    <p id="splash-status">Loading syndicate briefing...</p>
     <p id="browser-telegram-notice"></p>
   </div>
-  <div id="edge-swipe-zone" style="position:fixed;top:0;left:0;bottom:0;width:24px;z-index:35;"></div>
+  <div id="edge-swipe-zone" style="position:fixed;top:0;left:0;bottom:0;width:20px;z-index:35;"></div>
   <div id="drawer-backdrop" class="drawer-backdrop"></div>
   <aside id="member-drawer" class="member-drawer" aria-label="Mafia Members">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-      <h2 style="margin:0;font-size:18px;">Syndicate Members</h2>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 style="margin:0;font-size:16px;">Syndicate Members</h2>
       <button id="close-drawer-btn" class="btn">✕</button>
     </div>
     <div id="member-list"></div>
   </aside>
-  <div id="app-root" style="display:none;">
+  <div id="app-root">
     <header class="top-header">
       <div class="header-actions">
         <button id="open-drawer-btn" class="menu-btn">☰ Members</button>
-        <button id="header-leaderboard-btn" class="btn">🏆 Leaderboard</button>
-        <button id="export-txt-btn" class="btn">⬇ Export TXT</button>
+        <button id="header-leaderboard-btn" class="btn">🏆 Board</button>
+        <button id="export-txt-btn" class="btn">⬇ TXT</button>
       </div>
       <div class="prize-pool">
-        <span>Top Mafia Prize Pool</span>
+        <span>Prize Pool</span>
         <strong id="prize-pool-amount">Coming Soon</strong>
       </div>
     </header>
     <main class="container">
       <div id="stage-notice-banner" class="stage-banner">Loading stage status...</div>
-      <div class="status-bar">
-        <div>Weekly Tries Left: <strong id="tries-left">3</strong> / <strong id="tries-max">3</strong></div>
-        <div class="score-block">
-          <div>Current Score: <strong id="session-points">0</strong> pts</div>
-          <a id="whisper-channel-link" class="channel-inline-link" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
-            <img id="whisper-channel-img" class="channel-inline-thumb" src="/api/splash-image" alt="Whisper Channels" />
-            <span>Whisper Channels</span>
-          </a>
-        </div>
-        <button id="watch-ad-btn" class="btn btn-gold">Watch Ad (+1 Try)</button>
+      <div class="action-bar-row">
+        <div class="stat-pill">Tries: <span id="tries-left">3</span>/<span id="tries-max">3</span></div>
+        <button id="watch-ad-btn" class="btn btn-gold" type="button">Watch Ad (+1)</button>
+        <a id="whisper-channel-link" class="channel-inline-link" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
+          <img id="whisper-channel-img" class="channel-inline-thumb" src="/api/splash-image" alt="Whisper" />
+          <span>Channel</span>
+        </a>
+      </div>
+      <div class="score-strip">
+        <span id="question-counter">Question 1 of 30</span>
+        <span>Score: <strong id="session-points">0</strong> pts</span>
       </div>
       <section id="survey-view" class="survey-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <small id="question-counter" style="color:var(--muted);">Question 1 of 30</small>
-          <small style="color:var(--accent);">Select 1 reply</small>
-        </div>
-        <h2 id="question-text" style="margin:6px 0 16px;font-size:20px;line-height:1.4;"></h2>
+        <h2 id="question-text"></h2>
         <form id="options-list"></form>
-        <div style="margin-top:18px;display:flex;justify-content:flex-end;">
-          <button id="submit-answer-btn" class="btn btn-gold">Submit &amp; Next</button>
+        <div style="margin-top:8px;display:flex;justify-content:flex-end;">
+          <button id="submit-answer-btn" class="btn btn-gold" style="width:100%;padding:10px;">Submit &amp; Next</button>
         </div>
       </section>
       <section id="leaderboard-view" class="survey-card" style="display:none;">
-        <h2 style="margin-top:0;">Top Mafia Leaderboard</h2>
-        <p id="final-summary" style="color:var(--muted);">Live syndicate rankings.</p>
+        <h2 style="margin:0 0 4px;font-size:16px;">Top Mafia Leaderboard</h2>
+        <p id="final-summary" style="margin:0 0 8px;color:var(--muted);font-size:12px;">Live syndicate rankings.</p>
         <div id="leaderboard-list"></div>
-        <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;">
-          <button id="back-to-survey-btn" class="btn">Back to Survey</button>
-          <button id="refresh-leaderboard-btn" class="btn btn-gold">Refresh Live Leaderboard</button>
-          <button id="leaderboard-export-btn" class="btn">⬇ Export TXT</button>
+        <div style="margin-top:8px;display:flex;gap:6px;">
+          <button id="back-to-survey-btn" class="btn" style="flex:1;">Survey</button>
+          <button id="refresh-leaderboard-btn" class="btn btn-gold" style="flex:1;">Refresh</button>
+          <button id="leaderboard-export-btn" class="btn">⬇ TXT</button>
         </div>
       </section>
     </main>
@@ -626,7 +626,7 @@ const HTML_PAGE = `<!DOCTYPE html>
   <div id="calendar-modal" class="modal">
     <div class="modal-box">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h3 id="calendar-title" style="margin:0;">Member Calendar</h3>
+        <h3 id="calendar-title" style="margin:0;font-size:15px;">Member Calendar</h3>
         <button id="close-calendar-btn" class="btn">✕</button>
       </div>
       <div id="calendar-grid" class="calendar-grid"></div>
@@ -642,6 +642,15 @@ const HTML_PAGE = `<!DOCTYPE html>
 
 const INDEX_JS = `const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const RANK_POINTS = [40, 25, 15, 5];
+const SPLASH_PHRASES = [
+  "Mafia's Online",
+  "Мафия Онлайн",
+  "Mafia's Online",
+  "Mafia Online",
+  "Mafia's Online",
+  "Μαφία Online",
+  "Mafia's Online"
+];
 const MAFIA_SURVEY = [
   { q: "Rival crews test our docks every single midnight", opts: ["Deploy silent snipers across every pier before dawn", "Negotiate a temporary truce with dock union bosses", "Send rookie runners to count their incoming crates", "Ignore the noise and lock the warehouse gates"] },
   { q: "A trusted captain hides cash inside ledger books", opts: ["Audit every account quietly before confronting him alone", "Freeze his family accounts and seize his cars", "Ask another lieutenant to copy his missing pages", "Wait until the monthly payroll meeting to ask"] },
@@ -682,6 +691,27 @@ const state = {
   stageStatus:{ memberCount:0, betaThreshold:5, prizePoolThreshold:15, betaActive:false, prizePoolActive:false, stage:"pre-beta", notice:"Loading syndicate status..." }
 };
 let adsgramController = null;
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+async function runSplashTypewriter() {
+  const el = document.getElementById("splash-typewriter");
+  if (!el) return;
+  for (let i = 0; i < SPLASH_PHRASES.length; i++) {
+    const word = SPLASH_PHRASES[i];
+    el.textContent = "";
+    for (let c = 1; c <= word.length; c++) {
+      el.textContent = word.slice(0, c);
+      await sleep(55);
+    }
+    await sleep(300);
+    if (i < SPLASH_PHRASES.length - 1) {
+      for (let c = word.length - 1; c >= 0; c--) {
+        el.textContent = word.slice(0, c);
+        await sleep(30);
+      }
+      await sleep(90);
+    }
+  }
+}
 function enforceButtonsAndLinksOnly() {
   const allowSelector = "button, a, input[type='checkbox'], label.option-item";
   const blockCopy = (e) => {
@@ -734,15 +764,13 @@ function setActiveView(view) {
   const surveyEl = document.getElementById("survey-view");
   const leaderEl = document.getElementById("leaderboard-view");
   const headerBtn = document.getElementById("header-leaderboard-btn");
-  if (surveyEl) surveyEl.style.display = state.activeView === "survey" ? "block" : "none";
-  if (leaderEl) leaderEl.style.display = state.activeView === "leaderboard" ? "block" : "none";
+  if (surveyEl) surveyEl.style.display = state.activeView === "survey" ? "flex" : "none";
+  if (leaderEl) leaderEl.style.display = state.activeView === "leaderboard" ? "flex" : "none";
   if (headerBtn) {
     headerBtn.classList.toggle("active-tab", state.activeView === "leaderboard");
-    headerBtn.textContent = state.activeView === "leaderboard" ? "📝 Survey" : "🏆 Leaderboard";
+    headerBtn.textContent = state.activeView === "leaderboard" ? "📝 Survey" : "🏆 Board";
   }
-  if (state.activeView === "leaderboard") {
-    loadMembersAndLeaderboard();
-  }
+  if (state.activeView === "leaderboard") loadMembersAndLeaderboard();
 }
 function syncAdButtonState() {
   const btn = document.getElementById("watch-ad-btn");
@@ -752,16 +780,16 @@ function syncAdButtonState() {
   const remainingMs = Math.max(0, state.nextAdAt - Date.now());
   if (state.triesLeft >= state.maxTries) {
     btn.disabled = true;
-    btn.textContent = \`Weekly Cap (\${state.triesLeft}/\${state.maxTries})\`;
+    btn.textContent = \`Cap (\${state.triesLeft}/\${state.maxTries})\`;
     return;
   }
   if (remainingMs > 0) {
     btn.disabled = true;
-    btn.textContent = \`Cooldown \${formatCooldown(remainingMs)}\`;
+    btn.textContent = formatCooldown(remainingMs);
     return;
   }
   btn.disabled = false;
-  btn.textContent = "Watch Ad (+1 Try)";
+  btn.textContent = "Watch Ad (+1)";
 }
 function applyStageNotices() {
   const count = state.members.length || state.stageStatus.memberCount || 0;
@@ -774,10 +802,10 @@ function applyStageNotices() {
   const banner = document.getElementById("stage-notice-banner");
   if (banner) {
     banner.textContent = prizePoolActive
-      ? \`[\${stageLabel}] Prize Pool is active (\${count} members).\`
+      ? \`[\${stageLabel}] Prize Pool Active (\${count} members)\`
       : betaActive
-        ? \`[\${stageLabel}] App is in Beta (\${count}/15 members). Prize Pool coming soon.\`
-        : \`[\${stageLabel}] Waiting for members (\${count}/5 for Beta, \${count}/15 for Prize Pool).\`;
+        ? \`[\${stageLabel}] \${count}/15 members — Prize Pool Coming Soon\`
+        : \`[\${stageLabel}] \${count}/5 Beta • \${count}/15 Prize Pool\`;
   }
   const splashStatus = document.getElementById("splash-status");
   if (splashStatus) {
@@ -785,7 +813,7 @@ function applyStageNotices() {
       ? "Syndicate LIVE — Prize Pool active."
       : betaActive
         ? \`Syndicate BETA (\${count}/15) — Prize Pool coming soon.\`
-        : \`Syndicate onboarding (\${count}/5 Beta • \${count}/15 Prize Pool).\`;
+        : \`Onboarding (\${count}/5 Beta • \${count}/15 Prize Pool).\`;
   }
   const channelLink = document.getElementById("whisper-channel-link");
   if (channelLink && state.channelUrl) channelLink.href = state.channelUrl;
@@ -809,7 +837,7 @@ function renderQuestion() {
   });
   document.getElementById("submit-answer-btn").textContent = state.index === MAFIA_SURVEY.length - 1 ? "Finish & Rank" : "Submit & Next";
 }
-function fadeToNext(cb) { const card = document.getElementById("survey-view"); card.classList.add("fade-out"); setTimeout(() => { cb(); card.classList.remove("fade-out"); }, 340); }
+function fadeToNext(cb) { const card = document.getElementById("survey-view"); card.classList.add("fade-out"); setTimeout(() => { cb(); card.classList.remove("fade-out"); }, 260); }
 async function loadMembersAndLeaderboard() {
   try {
     const [cfgRes, mRes, lRes] = await Promise.all([fetch("/api/config"), fetch("/api/members"), fetch("/api/leaderboard")]);
@@ -842,7 +870,7 @@ function renderMembersDrawer() {
   const container = document.getElementById("member-list"); container.innerHTML = "";
   state.members.forEach((m) => {
     const card = document.createElement("div"); card.className = "member-card";
-    card.innerHTML = \`<img class="member-avatar" src="\${m.photoUrl || ""}" alt="\${m.username}" onerror="this.style.background='#2b3d5c'" /><div><div style="font-weight:700;">@\${m.username}</div><div style="font-size:12px;color:var(--muted);">Ads watched: \${m.adsWatched}</div></div>\`;
+    card.innerHTML = \`<img class="member-avatar" src="\${m.photoUrl || ""}" alt="\${m.username}" onerror="this.style.background='#2b3d5c'" /><div><div style="font-weight:700;font-size:13px;">@\${m.username}</div><div style="font-size:11px;color:var(--muted);">Ads watched: \${m.adsWatched}</div></div>\`;
     card.addEventListener("click", () => openMemberCalendar(m)); container.appendChild(card);
   });
 }
@@ -867,8 +895,8 @@ function renderLeaderboard(leaders) {
 function setDrawerOpen(open) { document.getElementById("member-drawer").classList.toggle("open", open); document.getElementById("drawer-backdrop").classList.toggle("open", open); }
 function initSwipeDrawer() {
   let startX = 0, tracking = false;
-  document.addEventListener("touchstart", (e) => { const x = e.touches[0].clientX; const open = document.getElementById("member-drawer").classList.contains("open"); if (x <= 28 || open) { startX = x; tracking = true; } }, { passive: true });
-  document.addEventListener("touchend", (e) => { if (!tracking) return; const delta = e.changedTouches[0].clientX - startX; if (delta > 65) setDrawerOpen(true); if (delta < -65) setDrawerOpen(false); tracking = false; }, { passive: true });
+  document.addEventListener("touchstart", (e) => { const x = e.touches[0].clientX; const open = document.getElementById("member-drawer").classList.contains("open"); if (x <= 24 || open) { startX = x; tracking = true; } }, { passive: true });
+  document.addEventListener("touchend", (e) => { if (!tracking) return; const delta = e.changedTouches[0].clientX - startX; if (delta > 60) setDrawerOpen(true); if (delta < -60) setDrawerOpen(false); tracking = false; }, { passive: true });
 }
 async function handleSubmitAnswer() {
   const checked = document.querySelector("#options-list input[type='checkbox']:checked");
@@ -882,7 +910,7 @@ async function handleSubmitAnswer() {
   if (typeof data.triesLeft === "number") { state.triesLeft = data.triesLeft; document.getElementById("tries-left").textContent = String(state.triesLeft); }
   syncAdButtonState();
   fadeToNext(() => {
-    document.getElementById("final-summary").textContent = \`Survey complete. You scored \${data.points ?? state.points} pts. Weekly tries remaining: \${state.triesLeft} / \${state.maxTries}.\`;
+    document.getElementById("final-summary").textContent = \`Done! Scored \${data.points ?? state.points} pts. Tries left: \${state.triesLeft}/\${state.maxTries}.\`;
     if (data.leaders) renderLeaderboard(data.leaders);
     setActiveView("leaderboard");
   });
@@ -920,21 +948,22 @@ async function handleWatchAd() {
 }
 async function bootApp() {
   enforceButtonsAndLinksOnly();
-  const splash = document.getElementById("splash-screen"), notice = document.getElementById("browser-telegram-notice"), appRoot = document.getElementById("app-root"), enterBtn = document.getElementById("enter-app-btn");
-  const legacyBtn = document.getElementById("telegram-login-btn"); if (legacyBtn) legacyBtn.remove();
-  if (!isInsideTelegram()) { if (notice) { notice.style.display = "block"; notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter."; } return; }
+  const splash = document.getElementById("splash-screen"), notice = document.getElementById("browser-telegram-notice"), appRoot = document.getElementById("app-root");
+  if (!isInsideTelegram()) {
+    await runSplashTypewriter();
+    if (notice) { notice.style.display = "block"; notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter."; }
+    return;
+  }
   const tg = window.Telegram.WebApp; tg.ready(); tg.expand(); state.user = tg.initDataUnsafe?.user || null;
-  await loadMembersAndLeaderboard();
+  await Promise.all([loadMembersAndLeaderboard(), runSplashTypewriter()]);
+  await sleep(200);
   renderQuestion();
   initSwipeDrawer();
   syncAdButtonState();
   setInterval(syncAdButtonState, 1000);
   setActiveView("survey");
-  appRoot.style.display = "block";
-  if (enterBtn) {
-    enterBtn.style.display = "inline-flex";
-    enterBtn.onclick = () => { splash.classList.add("minimized"); enterBtn.style.display = "none"; };
-  }
+  appRoot.style.display = "flex";
+  if (splash) splash.classList.add("splash-hidden");
 }
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-drawer-btn").addEventListener("click", () => setDrawerOpen(true));
