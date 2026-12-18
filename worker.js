@@ -494,13 +494,15 @@ const HTML_PAGE = `<!DOCTYPE html>
     #splash-screen.minimized h1 { margin:0; font-size:16px; }
     #splash-screen.minimized p { margin:2px 0 0; font-size:12px; }
     #browser-telegram-notice { display:none; margin-top:16px; max-width:360px; line-height:1.5; color:#e2e8f0; }
-    .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); }
-    .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 13px; font-weight:600; cursor:pointer; }
+    .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); }
+    .header-actions { display:flex; align-items:center; gap:8px; }
+    .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 12px; font-weight:600; cursor:pointer; white-space:nowrap; }
+    .btn.active-tab { border-color:var(--accent); color:var(--accent); }
     .btn:disabled { opacity:0.6; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
     .prize-pool { text-align:right; line-height:1.2; }
-    .prize-pool span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; }
-    .prize-pool strong { font-size:16px; color:var(--accent); }
+    .prize-pool span { display:block; font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; }
+    .prize-pool strong { font-size:15px; color:var(--accent); }
     .stage-banner { margin-bottom:14px; padding:10px 14px; border-radius:12px; background:var(--panel); border:1px solid rgba(212,175,55,0.35); color:var(--text); font-size:13px; }
     .drawer-backdrop { position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:60; display:none; }
     .drawer-backdrop.open { display:block; }
@@ -544,7 +546,10 @@ const HTML_PAGE = `<!DOCTYPE html>
   </aside>
   <div id="app-root" style="display:none;">
     <header class="top-header">
-      <button id="open-drawer-btn" class="menu-btn">☰ Members</button>
+      <div class="header-actions">
+        <button id="open-drawer-btn" class="menu-btn">☰ Members</button>
+        <button id="header-leaderboard-btn" class="btn">🏆 Leaderboard</button>
+      </div>
       <div class="prize-pool">
         <span>Top Mafia Prize Pool</span>
         <strong id="prize-pool-amount">Coming Soon</strong>
@@ -570,9 +575,10 @@ const HTML_PAGE = `<!DOCTYPE html>
       </section>
       <section id="leaderboard-view" class="survey-card" style="display:none;">
         <h2 style="margin-top:0;">Top Mafia Leaderboard</h2>
-        <p id="final-summary" style="color:var(--muted);"></p>
+        <p id="final-summary" style="color:var(--muted);">Live syndicate rankings.</p>
         <div id="leaderboard-list"></div>
         <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="back-to-survey-btn" class="btn">Back to Survey</button>
           <button id="refresh-leaderboard-btn" class="btn btn-gold">Refresh Live Leaderboard</button>
         </div>
       </section>
@@ -632,7 +638,7 @@ const MAFIA_SURVEY = [
 const state = {
   index:0, points:0, triesLeft:3, maxTries:3, nextAdAt:0, answers:[],
   year:new Date().getFullYear(), members:[], user:null, adsgramDebug:false,
-  prizePool:"$2,500",
+  prizePool:"$2,500", activeView:"survey",
   stageStatus:{ memberCount:0, betaThreshold:5, prizePoolThreshold:15, betaActive:false, prizePoolActive:false, stage:"pre-beta", notice:"Loading syndicate status..." }
 };
 let adsgramController = null;
@@ -648,6 +654,21 @@ function formatCooldown(ms) {
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
   return \`\${String(h).padStart(2, "0")}:\${String(m).padStart(2, "0")}:\${String(s).padStart(2, "0")}\`;
+}
+function setActiveView(view) {
+  state.activeView = view === "leaderboard" ? "leaderboard" : "survey";
+  const surveyEl = document.getElementById("survey-view");
+  const leaderEl = document.getElementById("leaderboard-view");
+  const headerBtn = document.getElementById("header-leaderboard-btn");
+  if (surveyEl) surveyEl.style.display = state.activeView === "survey" ? "block" : "none";
+  if (leaderEl) leaderEl.style.display = state.activeView === "leaderboard" ? "block" : "none";
+  if (headerBtn) {
+    headerBtn.classList.toggle("active-tab", state.activeView === "leaderboard");
+    headerBtn.textContent = state.activeView === "leaderboard" ? "📝 Survey" : "🏆 Leaderboard";
+  }
+  if (state.activeView === "leaderboard") {
+    loadMembersAndLeaderboard();
+  }
 }
 function syncAdButtonState() {
   const btn = document.getElementById("watch-ad-btn");
@@ -784,9 +805,9 @@ async function handleSubmitAnswer() {
   if (typeof data.triesLeft === "number") { state.triesLeft = data.triesLeft; document.getElementById("tries-left").textContent = String(state.triesLeft); }
   syncAdButtonState();
   fadeToNext(() => {
-    document.getElementById("survey-view").style.display = "none"; document.getElementById("leaderboard-view").style.display = "block";
     document.getElementById("final-summary").textContent = \`Survey complete. You scored \${data.points ?? state.points} pts. Weekly tries remaining: \${state.triesLeft} / \${state.maxTries}.\`;
     if (data.leaders) renderLeaderboard(data.leaders);
+    setActiveView("leaderboard");
   });
 }
 async function handleWatchAd() {
@@ -830,6 +851,7 @@ async function bootApp() {
   initSwipeDrawer();
   syncAdButtonState();
   setInterval(syncAdButtonState, 1000);
+  setActiveView("survey");
   appRoot.style.display = "block";
   if (enterBtn) {
     enterBtn.style.display = "inline-block";
@@ -840,6 +862,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-drawer-btn").addEventListener("click", () => setDrawerOpen(true));
   document.getElementById("close-drawer-btn").addEventListener("click", () => setDrawerOpen(false));
   document.getElementById("drawer-backdrop").addEventListener("click", () => setDrawerOpen(false));
+  document.getElementById("header-leaderboard-btn").addEventListener("click", () => setActiveView(state.activeView === "leaderboard" ? "survey" : "leaderboard"));
+  document.getElementById("back-to-survey-btn").addEventListener("click", () => setActiveView("survey"));
   document.getElementById("close-calendar-btn").addEventListener("click", () => document.getElementById("calendar-modal").classList.remove("open"));
   document.getElementById("submit-answer-btn").addEventListener("click", handleSubmitAnswer);
   document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
