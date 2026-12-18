@@ -883,3 +883,10 @@ document.addEventListener("DOMContentLoaded", () => {
   bootApp();
 });
 `;
+if (path === "/api/config" && request.method === "GET") {
+  return Response.json({
+    adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
+    adsgramDebug: String((env && env.ADSGRAM_DEBUG) || "false") === "true",
+    maxWeeklyTries: maxTries
+  });
+}
