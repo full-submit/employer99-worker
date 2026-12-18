@@ -1,17 +1,17 @@
-{
-  "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "mafias-online",
+{{
+  "name": "employer99",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
-  "vars": {
-    "PRIZE_POOL": "$2,500",
-    "SPLASH_IMAGE_URL": "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg"
-  },
   "kv_namespaces": [
-    {
-      "binding": "DB",
-      "id": "0018f40539484cc2a356b9c68aaf413c"
-    }
-  ]
+    { "binding": "MAFIA_KV", "id":"0018f40539484cc2a356b9c68aaf413c" }
+  ],
+  "vars": {
+    "WEEKLY_TRIES_MAX": "3",
+    "PRIZE_POOL": "$2,500",
+    "GITHUB_REPO": "full-submit/employer99.github.io",
+    "GITHUB_BRANCH": "main",
+    "GITHUB_IMAGE_PATH": "1797590674120.jpg",
+    "ADSGRAM_BLOCK_ID": "",
+    "ADSGRAM_DEBUG": "false"
+  }
 }
-
