@@ -57,23 +57,68 @@ function getMaxTries(env) {
   return Number.isInteger(n) && n > 0 ? n : WEEKLY_TRIES_MAX;
 }
 
+function getKvBinding(env) {
+  const candidate = (env && (env.MAFIA_KV || env.DB)) || null;
+  if (candidate && typeof candidate.get === "function" && typeof candidate.put === "function") {
+    return candidate;
+  }
+  return null;
+}
+
+function getD1Binding(env) {
+  const candidate = (env && (env.MAFIA_DB || env.DB)) || null;
+  if (candidate && typeof candidate.prepare === "function") {
+    return candidate;
+  }
+  return null;
+}
+
 async function loadAllMembers(env) {
-  if (env && env.MAFIA_KV) {
-    const raw = await env.MAFIA_KV.get("members_v1", { type: "json" });
+  const kv = getKvBinding(env);
+  if (kv) {
+    const raw = await kv.get("members_v1", { type: "json" });
     if (Array.isArray(raw) && raw.length > 0) {
       return new Map(raw.map((m) => [m.username, m]));
     }
     const seeded = Array.from(MEMORY_MEMBERS.values());
-    await env.MAFIA_KV.put("members_v1", JSON.stringify(seeded));
+    await kv.put("members_v1", JSON.stringify(seeded));
     return new Map(seeded.map((m) => [m.username, m]));
   }
+
+  const d1 = getD1Binding(env);
+  if (d1) {
+    await d1.prepare(
+      "CREATE TABLE IF NOT EXISTS mafia_store (k TEXT PRIMARY KEY, v TEXT NOT NULL)"
+    ).run();
+    const row = await d1.prepare("SELECT v FROM mafia_store WHERE k = ?1").bind("members_v1").first();
+    if (row && row.v) {
+      const parsed = JSON.parse(row.v);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return new Map(parsed.map((m) => [m.username, m]));
+      }
+    }
+    const seeded = Array.from(MEMORY_MEMBERS.values());
+    await d1.prepare(
+      "INSERT OR REPLACE INTO mafia_store (k, v) VALUES (?1, ?2)"
+    ).bind("members_v1", JSON.stringify(seeded)).run();
+    return new Map(seeded.map((m) => [m.username, m]));
+  }
+
   return MEMORY_MEMBERS;
 }
 
 async function saveAllMembers(env, map) {
-  const arr = Array.from(map.values());
-  if (env && env.MAFIA_KV) {
-    await env.MAFIA_KV.put("members_v1", JSON.stringify(arr));
+  const payload = JSON.stringify(Array.from(map.values()));
+  const kv = getKvBinding(env);
+  if (kv) {
+    await kv.put("members_v1", payload);
+    return;
+  }
+  const d1 = getD1Binding(env);
+  if (d1) {
+    await d1.prepare(
+      "INSERT OR REPLACE INTO mafia_store (k, v) VALUES (?1, ?2)"
+    ).bind("members_v1", payload).run();
   }
 }
 
@@ -191,11 +236,16 @@ export default {
     }
 
     if (path === "/api/config" && request.method === "GET") {
+      const kvBound = Boolean(getKvBinding(env));
+      const d1Bound = Boolean(getD1Binding(env));
       return Response.json({
         adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
         adsgramDebug: String((env && env.ADSGRAM_DEBUG) || "false") === "true",
         maxWeeklyTries: maxTries,
-        kvBound: Boolean(env && env.MAFIA_KV)
+        dbBinding: env && env.DB ? "DB" : null,
+        kvBound,
+        d1Bound,
+        storageBound: kvBound || d1Bound
       });
     }
 
