@@ -9,7 +9,7 @@
   },
   "kv_namespaces": [
     {
-      "binding": "MAFIA_KV",
+      "binding": "DB",
       "id": "0018f40539484cc2a356b9c68aaf413c"
     }
   ]
