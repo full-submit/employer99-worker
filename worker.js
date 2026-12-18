@@ -47,6 +47,18 @@ function parseUsername(initDataHeader) {
   return "capo_guest";
 }
 
+function detectImageMimeType(imagePath, fallbackHeader = "") {
+  const lower = String(imagePath || "").toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (fallbackHeader.startsWith("image/")) {
+    return fallbackHeader.split(";")[0].trim();
+  }
+  return "image/jpeg";
+}
+
 async function loadAllMembers(env) {
   if (env && env.MAFIA_KV) {
     const raw = await env.MAFIA_KV.get("members_v1", { type: "json" });
@@ -139,6 +151,7 @@ async function fetchPrivateGitHubImage(env) {
   const branch = (env && env.GITHUB_BRANCH) || DEFAULT_GITHUB_BRANCH;
   const imagePath = String((env && env.GITHUB_IMAGE_PATH) || DEFAULT_GITHUB_IMAGE_PATH).replace(/^\/+/, "");
   const token = env && env.GITHUB_TOKEN;
+  const mimeType = detectImageMimeType(imagePath);
 
   if (token) {
     const apiUrl = `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(imagePath).replace(/%2F/g, "/")}?ref=${encodeURIComponent(branch)}`;
@@ -150,13 +163,12 @@ async function fetchPrivateGitHubImage(env) {
       }
     });
     if (ghRes.ok) {
-      const contentType = ghRes.headers.get("Content-Type") || "image/jpeg";
+      const headers = new Headers();
+      headers.set("Content-Type", detectImageMimeType(imagePath, ghRes.headers.get("Content-Type") || ""));
+      headers.set("Cache-Control", "public, max-age=300");
       return new Response(ghRes.body, {
         status: 200,
-        headers: {
-          "Content-Type": contentType,
-          "Cache-Control": "public, max-age=300"
-        }
+        headers
       });
     }
   }
@@ -166,12 +178,12 @@ async function fetchPrivateGitHubImage(env) {
   if (!rawRes.ok) {
     return new Response("Splash image not found", { status: 404 });
   }
+  const headers = new Headers();
+  headers.set("Content-Type", detectImageMimeType(imagePath, rawRes.headers.get("Content-Type") || mimeType));
+  headers.set("Cache-Control", "public, max-age=300");
   return new Response(rawRes.body, {
     status: 200,
-    headers: {
-      "Content-Type": rawRes.headers.get("Content-Type") || "image/jpeg",
-      "Cache-Control": "public, max-age=300"
-    }
+    headers
   });
 }
 
