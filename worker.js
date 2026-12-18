@@ -1,29 +1,31 @@
 const RANK_POINTS = [40, 25, 15, 5];
 
-const MEMBERS = new Map([
-  [
-    "don_vance",
-    {
-      username: "don_vance",
-      photoUrl: "https://t.me/i/userpic/320/don_vance.jpg",
-      adsWatched: 12,
-      weeklyTries: 3,
-      weekKey: "",
-      points: 1820,
-      year: 2026,
-      calendar: {
-        "2026-01": { pts: 140, ads: 2 },
-        "2026-02": { pts: 190, ads: 3 },
-        "2026-12": { pts: 260, ads: 3 }
-      }
-    }
-  ]
-]);
+const DEFAULT_GITHUB_REPO = "full-submit/employer99.github.io";
+const DEFAULT_GITHUB_BRANCH = "main";
+const DEFAULT_GITHUB_IMAGE_PATH = "1797590674120.jpg";
 
-function currentWeekKey() {
-  const now = new Date();
+const SEED_MEMBERS = [
+  {
+    username: "don_vance",
+    photoUrl: "https://t.me/i/userpic/320/don_vance.jpg",
+    adsWatched: 12,
+    weeklyTries: 3,
+    weekKey: "",
+    points: 1820,
+    year: 2026,
+    calendar: {
+      "2026-01": { pts: 140, ads: 2 },
+      "2026-02": { pts: 190, ads: 3 },
+      "2026-12": { pts: 260, ads: 3 }
+    }
+  }
+];
+
+const MEMORY_MEMBERS = new Map(SEED_MEMBERS.map((m) => [m.username, structuredClone(m)]));
+
+function currentWeekKey(now = new Date()) {
   const oneJan = new Date(now.getFullYear(), 0, 1);
-  const week = Math.ceil((((now - oneJan) / 86400000) + oneJan.getDay() + 1) / 7);
+  const week = Math.ceil(((now - oneJan) / 86400000 + oneJan.getDay() + 1) / 7);
   return `${now.getFullYear()}-W${week}`;
 }
 
@@ -31,23 +33,47 @@ function currentMonthKey(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function getOrCreateMember(initDataHeader) {
-  let username = "capo_guest";
+function parseUsername(initDataHeader) {
   try {
     const params = new URLSearchParams(initDataHeader || "");
     const rawUser = params.get("user");
     if (rawUser) {
       const parsed = JSON.parse(rawUser);
-      if (parsed.username) username = parsed.username;
+      if (parsed && typeof parsed.username === "string" && parsed.username.trim()) {
+        return parsed.username.trim();
+      }
     }
   } catch (_) {}
+  return "capo_guest";
+}
 
-  const wk = currentWeekKey();
+async function loadAllMembers(env) {
+  if (env && env.MAFIA_KV) {
+    const raw = await env.MAFIA_KV.get("members_v1", { type: "json" });
+    if (Array.isArray(raw) && raw.length > 0) {
+      return new Map(raw.map((m) => [m.username, m]));
+    }
+    const seeded = Array.from(MEMORY_MEMBERS.values());
+    await env.MAFIA_KV.put("members_v1", JSON.stringify(seeded));
+    return new Map(seeded.map((m) => [m.username, m]));
+  }
+  return MEMORY_MEMBERS;
+}
+
+async function saveAllMembers(env, map) {
+  const arr = Array.from(map.values());
+  if (env && env.MAFIA_KV) {
+    await env.MAFIA_KV.put("members_v1", JSON.stringify(arr));
+  }
+}
+
+function normalizeMember(map, username) {
   const now = new Date();
+  const wk = currentWeekKey(now);
   const yr = now.getFullYear();
 
-  if (!MEMBERS.has(username)) {
-    MEMBERS.set(username, {
+  if (!map.has(username)) {
+    map.set(username, {
       username,
       photoUrl: `https://t.me/i/userpic/320/${encodeURIComponent(username)}.jpg`,
       adsWatched: 0,
@@ -59,7 +85,8 @@ function getOrCreateMember(initDataHeader) {
     });
   }
 
-  const m = MEMBERS.get(username);
+  const m = map.get(username);
+  m.calendar = m.calendar || {};
   if (m.weekKey !== wk) {
     m.weekKey = wk;
     m.weeklyTries = 3;
@@ -70,95 +97,26 @@ function getOrCreateMember(initDataHeader) {
   return m;
 }
 
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
+function buildLeaders(map) {
+  return Array.from(map.values())
+    .sort((a, b) => b.points - a.points)
+    .slice(0, 20)
+    .map((m) => ({
+      username: m.username,
+      points: m.points,
+      adsWatched: m.adsWatched
+    }));
+}
 
-    if (url.pathname === "/" || url.pathname === "/index.html") {
-      return new Response(HTML_PAGE, {
-        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }
-      });
-    }
-
-    if (url.pathname === "/SplashBackgroundFile.js") {
-      return new Response(SPLASH_BG_JS, {
-        headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache" }
-      });
-    }
-
-    if (url.pathname === "/index.js") {
-      return new Response(INDEX_JS, {
-        headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache" }
-      });
-    }
-
-    if (url.pathname === "/api/members") {
-      return Response.json({ members: Array.from(MEMBERS.values()) });
-    }
-
-    if (url.pathname === "/api/leaderboard") {
-      const leaders = Array.from(MEMBERS.values())
-        .sort((a, b) => b.points - a.points)
-        .slice(0, 20)
-        .map((m) => ({ username: m.username, points: m.points, adsWatched: m.adsWatched }));
-      return Response.json({ prizePool: env?.PRIZE_POOL || "$2,500", leaders });
-    }
-
-    if (url.pathname === "/api/ad/claim" && request.method === "POST") {
-      const member = getOrCreateMember(request.headers.get("X-Telegram-Init-Data"));
-      if (member.weeklyTries >= 3) {
-        return Response.json({ ok: false, error: "Weekly ad try limit reached (3/week)", triesLeft: member.weeklyTries }, { status: 429 });
-      }
-      member.weeklyTries += 1;
-      member.adsWatched += 1;
-      const mk = currentMonthKey();
-      member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
-      member.calendar[mk].ads += 1;
-      return Response.json({ ok: true, triesLeft: member.weeklyTries, adsWatched: member.adsWatched });
-    }
-
-    if (url.pathname === "/api/survey/submit" && request.method === "POST") {
-      const member = getOrCreateMember(request.headers.get("X-Telegram-Init-Data"));
-      if (member.weeklyTries <= 0) {
-        return Response.json({ ok: false, error: "No weekly tries left; watch an ad", triesLeft: 0 }, { status: 403 });
-      }
-
-      const body = await request.json().catch(() => ({}));
-      const answers = Array.isArray(body.answers) ? body.answers : [];
-      const rankedPoints = answers.reduce((sum, a) => sum + (RANK_POINTS[a.replyIdx] ?? 0), 0);
-
-      member.weeklyTries -= 1;
-      member.points += rankedPoints;
-
-      const mk = currentMonthKey();
-      member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
-      member.calendar[mk].pts += rankedPoints;
-
-      const leaders = Array.from(MEMBERS.values())
-        .sort((a, b) => b.points - a.points)
-        .slice(0, 20)
-        .map((m) => ({ username: m.username, points: m.points, adsWatched: m.adsWatched }));
-
-      return Response.json({
-        ok: true,
-        points: rankedPoints,
-        totalPoints: member.points,
-        triesLeft: member.weeklyTries,
-        leaders
-      });
-    }
-
-    return new Response("Not found", { status: 404 });
-  }
-};
-
-const SPLASH_BG_JS = `export const SPLASH_BG_CONFIG = {
-  imageUrl: "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg",
+function buildSplashBgJs() {
+  return `export const SPLASH_BG_CONFIG = {
+  imageUrl: "/api/splash-image",
   overlayColor: "rgba(6, 14, 34, 0.72)",
   position: "center center",
   size: "cover",
   repeat: "no-repeat"
 };
+
 export function applySplashBackground(targetId = "splash-screen") {
   const el = document.getElementById(targetId);
   if (!el) return;
@@ -167,11 +125,172 @@ export function applySplashBackground(targetId = "splash-screen") {
   el.style.backgroundSize = SPLASH_BG_CONFIG.size;
   el.style.backgroundRepeat = SPLASH_BG_CONFIG.repeat;
 }
+
 if (typeof window !== "undefined") {
   window.SPLASH_BG_CONFIG = SPLASH_BG_CONFIG;
   window.applySplashBackground = applySplashBackground;
   document.addEventListener("DOMContentLoaded", () => applySplashBackground("splash-screen"));
-}`;
+}
+`;
+}
+
+async function fetchPrivateGitHubImage(env) {
+  const repo = (env && env.GITHUB_REPO) || DEFAULT_GITHUB_REPO;
+  const branch = (env && env.GITHUB_BRANCH) || DEFAULT_GITHUB_BRANCH;
+  const imagePath = String((env && env.GITHUB_IMAGE_PATH) || DEFAULT_GITHUB_IMAGE_PATH).replace(/^\/+/, "");
+  const token = env && env.GITHUB_TOKEN;
+
+  if (token) {
+    const apiUrl = `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(imagePath).replace(/%2F/g, "/")}?ref=${encodeURIComponent(branch)}`;
+    const ghRes = await fetch(apiUrl, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github.raw",
+        "User-Agent": "mafias-online-worker"
+      }
+    });
+    if (ghRes.ok) {
+      const contentType = ghRes.headers.get("Content-Type") || "image/jpeg";
+      return new Response(ghRes.body, {
+        status: 200,
+        headers: {
+          "Content-Type": contentType,
+          "Cache-Control": "public, max-age=300"
+        }
+      });
+    }
+  }
+
+  const fallbackUrl = `https://raw.githubusercontent.com/${repo}/refs/heads/${branch}/${imagePath}`;
+  const rawRes = await fetch(fallbackUrl);
+  if (!rawRes.ok) {
+    return new Response("Splash image not found", { status: 404 });
+  }
+  return new Response(rawRes.body, {
+    status: 200,
+    headers: {
+      "Content-Type": rawRes.headers.get("Content-Type") || "image/jpeg",
+      "Cache-Control": "public, max-age=300"
+    }
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === "/" || path === "/index.html") {
+      return new Response(HTML_PAGE, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache"
+        }
+      });
+    }
+
+    if (path === "/index.js") {
+      return new Response(INDEX_JS, {
+        headers: {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Cache-Control": "no-cache"
+        }
+      });
+    }
+
+    if (path === "/SplashBackgroundFile.js") {
+      return new Response(buildSplashBgJs(), {
+        headers: {
+          "Content-Type": "application/javascript; charset=utf-8",
+          "Cache-Control": "no-cache"
+        }
+      });
+    }
+
+    if (path === "/api/splash-image" && request.method === "GET") {
+      return fetchPrivateGitHubImage(env);
+    }
+
+    if (path === "/api/members" && request.method === "GET") {
+      const membersMap = await loadAllMembers(env);
+      return Response.json({ members: Array.from(membersMap.values()) });
+    }
+
+    if (path === "/api/leaderboard" && request.method === "GET") {
+      const membersMap = await loadAllMembers(env);
+      return Response.json({
+        prizePool: (env && env.PRIZE_POOL) || "$2,500",
+        leaders: buildLeaders(membersMap)
+      });
+    }
+
+    if (path === "/api/ad/claim" && request.method === "POST") {
+      const membersMap = await loadAllMembers(env);
+      const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
+      const member = normalizeMember(membersMap, username);
+
+      if (member.weeklyTries >= 3) {
+        return Response.json(
+          { ok: false, error: "Weekly ad try limit reached (3/week)", triesLeft: member.weeklyTries },
+          { status: 429 }
+        );
+      }
+
+      member.weeklyTries += 1;
+      member.adsWatched += 1;
+      const mk = currentMonthKey();
+      member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
+      member.calendar[mk].ads += 1;
+
+      await saveAllMembers(env, membersMap);
+      return Response.json({
+        ok: true,
+        triesLeft: member.weeklyTries,
+        adsWatched: member.adsWatched
+      });
+    }
+
+    if (path === "/api/survey/submit" && request.method === "POST") {
+      const membersMap = await loadAllMembers(env);
+      const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
+      const member = normalizeMember(membersMap, username);
+
+      if (member.weeklyTries <= 0) {
+        return Response.json(
+          { ok: false, error: "No weekly tries left; watch an ad", triesLeft: 0 },
+          { status: 403 }
+        );
+      }
+
+      const body = await request.json().catch(() => ({}));
+      const answers = Array.isArray(body.answers) ? body.answers : [];
+      const rankedPoints = answers.reduce((sum, a) => {
+        const idx = Number(a && a.replyIdx);
+        return sum + (Number.isInteger(idx) && RANK_POINTS[idx] !== undefined ? RANK_POINTS[idx] : 0);
+      }, 0);
+
+      member.weeklyTries -= 1;
+      member.points += rankedPoints;
+      const mk = currentMonthKey();
+      member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
+      member.calendar[mk].pts += rankedPoints;
+
+      await saveAllMembers(env, membersMap);
+      return Response.json({
+        ok: true,
+        points: rankedPoints,
+        totalPoints: member.points,
+        triesLeft: member.weeklyTries,
+        leaders: buildLeaders(membersMap)
+      });
+    }
+
+    return new Response("Not found", {
+      status: 404,
+      headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
+  }
+};
 
 const HTML_PAGE = `<!DOCTYPE html>
 <html lang="en">
@@ -209,10 +328,6 @@ const HTML_PAGE = `<!DOCTYPE html>
       padding: 24px;
       text-align: center;
       background-color: #0b1936;
-      background-image: linear-gradient(rgba(6, 14, 34, 0.72), rgba(6, 14, 34, 0.72)), url("https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg");
-      background-position: center center;
-      background-size: cover;
-      background-repeat: no-repeat;
       transition: opacity 0.35s ease;
     }
     #splash-screen.hidden {
@@ -255,13 +370,27 @@ const HTML_PAGE = `<!DOCTYPE html>
       border: none;
     }
     .prize-pool { text-align: right; line-height: 1.2; }
-    .prize-pool span { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .prize-pool span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
     .prize-pool strong { font-size: 16px; color: var(--accent); }
-    .drawer-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); z-index: 60; display: none; }
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.6);
+      z-index: 60;
+      display: none;
+    }
     .drawer-backdrop.open { display: block; }
     .member-drawer {
       position: fixed;
-      top: 0; left: 0; bottom: 0;
+      top: 0;
+      left: 0;
+      bottom: 0;
       width: min(84vw, 340px);
       background: var(--panel);
       border-right: 1px solid var(--border);
@@ -274,45 +403,108 @@ const HTML_PAGE = `<!DOCTYPE html>
     }
     .member-drawer.open { transform: translateX(0); }
     .member-card {
-      display: flex; align-items: center; gap: 12px;
-      padding: 10px; margin-bottom: 10px;
-      border-radius: 14px; background: var(--card); border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px;
+      margin-bottom: 10px;
+      border-radius: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
       cursor: pointer;
     }
-    .member-avatar { width: 52px; height: 52px; border-radius: 14px; object-fit: cover; background: #24344d; flex-shrink: 0; }
+    .member-avatar {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      object-fit: cover;
+      background: #24344d;
+      flex-shrink: 0;
+    }
     .container { max-width: 680px; margin: 0 auto; padding: 18px 16px 48px; }
     .status-bar {
-      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
-      margin-bottom: 16px; padding: 12px 14px;
-      border-radius: 12px; background: var(--panel); border: 1px solid var(--border); font-size: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-size: 14px;
     }
     .survey-card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 20px;
-      opacity: 1; transform: translateY(0); transition: opacity 0.35s ease, transform 0.35s ease;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      opacity: 1;
+      transform: translateY(0);
+      transition: opacity 0.35s ease, transform 0.35s ease;
     }
     .survey-card.fade-out { opacity: 0; transform: translateY(-10px); }
     .option-item {
-      display: flex; align-items: flex-start; gap: 12px;
-      padding: 12px; margin: 10px 0; border-radius: 12px;
-      background: var(--card); border: 1px solid var(--border); cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px;
+      margin: 10px 0;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      cursor: pointer;
     }
-    .option-item input[type="checkbox"] { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); }
+    .option-item input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      margin-top: 2px;
+      accent-color: var(--accent);
+    }
     .leader-row {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 12px 14px; margin-bottom: 8px; border-radius: 12px;
-      background: var(--card); border: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 14px;
+      margin-bottom: 8px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
     }
     .modal {
-      position: fixed; inset: 0; z-index: 90; display: none;
-      align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.72);
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.72);
     }
     .modal.open { display: flex; }
     .modal-box {
-      width: 100%; max-width: 520px; max-height: 82vh; overflow-y: auto;
-      background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 18px;
+      width: 100%;
+      max-width: 520px;
+      max-height: 82vh;
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
     }
-    .calendar-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
-    .month-cell { padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); font-size: 13px; }
+    .calendar-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .month-cell {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
   </style>
 </head>
 <body>
@@ -324,6 +516,7 @@ const HTML_PAGE = `<!DOCTYPE html>
     <p id="browser-telegram-notice"></p>
   </div>
 
+  <div id="edge-swipe-zone" style="position:fixed;top:0;left:0;bottom:0;width:24px;z-index:35;"></div>
   <div id="drawer-backdrop" class="drawer-backdrop"></div>
   <aside id="member-drawer" class="member-drawer" aria-label="Mafia Members">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
@@ -341,12 +534,14 @@ const HTML_PAGE = `<!DOCTYPE html>
         <strong id="prize-pool-amount">$2,500</strong>
       </div>
     </header>
+
     <main class="container">
       <div class="status-bar">
         <div>Weekly Ad Tries Left: <strong id="tries-left">3</strong> / 3</div>
         <div>Current Score: <strong id="session-points">0</strong> pts</div>
         <button id="watch-ad-btn" class="btn btn-gold">Watch Ad (+1 Try)</button>
       </div>
+
       <section id="survey-view" class="survey-card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <small id="question-counter" style="color:var(--muted);">Question 1 of 30</small>
@@ -358,6 +553,7 @@ const HTML_PAGE = `<!DOCTYPE html>
           <button id="submit-answer-btn" class="btn btn-gold">Submit &amp; Next</button>
         </div>
       </section>
+
       <section id="leaderboard-view" class="survey-card" style="display:none;">
         <h2 style="margin-top:0;">Top Mafia Leaderboard</h2>
         <p id="final-summary" style="color:var(--muted);"></p>
@@ -391,7 +587,9 @@ const INDEX_JS = `const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
 ];
+
 const RANK_POINTS = [40, 25, 15, 5];
+
 const MAFIA_SURVEY = [
   { q: "Rival crews test our docks every single midnight", opts: ["Deploy silent snipers across every pier before dawn", "Negotiate a temporary truce with dock union bosses", "Send rookie runners to count their incoming crates", "Ignore the noise and lock the warehouse gates"] },
   { q: "A trusted captain hides cash inside ledger books", opts: ["Audit every account quietly before confronting him alone", "Freeze his family accounts and seize his cars", "Ask another lieutenant to copy his missing pages", "Wait until the monthly payroll meeting to ask"] },
@@ -424,70 +622,119 @@ const MAFIA_SURVEY = [
   { q: "Winter storm blocks mountain passes for two weeks", opts: ["Stock regional depots early and pause long hauls", "Shift distribution to coastal rail lines instead", "Offer discounts to buyers accepting delayed dates", "Wait out weather before scheduling next drop"] },
   { q: "Final succession vote arrives with tied family houses", opts: ["Call unanimous council oath honoring legacy rules", "Split operational spheres evenly under one banner", "Appoint neutral elder as temporary acting boss", "Hold revote after cooling off period ends"] }
 ];
-const state = { index: 0, points: 0, triesLeft: 3, answers: [], year: new Date().getFullYear(), members: [], user: null };
+
+const state = {
+  index: 0,
+  points: 0,
+  triesLeft: 3,
+  answers: [],
+  year: new Date().getFullYear(),
+  members: [],
+  user: null
+};
+
 function isInsideTelegram() {
   const tg = window.Telegram && window.Telegram.WebApp;
   if (!tg) return false;
   return Boolean((tg.initData && tg.initData.length > 0) || (tg.initDataUnsafe && tg.initDataUnsafe.user));
 }
-function getInitData() { return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || ""; }
+
+function getInitData() {
+  return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || "";
+}
+
 function renderQuestion() {
   const item = MAFIA_SURVEY[state.index];
   document.getElementById("question-counter").textContent = \`Question \${state.index + 1} of \${MAFIA_SURVEY.length}\`;
   document.getElementById("question-text").textContent = item.q;
   const list = document.getElementById("options-list");
   list.innerHTML = "";
+
   item.opts.forEach((opt, i) => {
     const label = document.createElement("label");
     label.className = "option-item";
     label.innerHTML = \`<input type="checkbox" name="reply" value="\${i}" /><span>\${opt}</span>\`;
     const cb = label.querySelector("input");
     cb.addEventListener("change", () => {
-      list.querySelectorAll("input[type='checkbox']").forEach((el) => { if (el !== cb) el.checked = false; });
+      list.querySelectorAll("input[type='checkbox']").forEach((el) => {
+        if (el !== cb) el.checked = false;
+      });
     });
     list.appendChild(label);
   });
-  document.getElementById("submit-answer-btn").textContent = state.index === MAFIA_SURVEY.length - 1 ? "Finish & Rank" : "Submit & Next";
+
+  const btn = document.getElementById("submit-answer-btn");
+  btn.textContent = state.index === MAFIA_SURVEY.length - 1 ? "Finish & Rank" : "Submit & Next";
 }
+
 function fadeToNext(callback) {
   const card = document.getElementById("survey-view");
   card.classList.add("fade-out");
-  setTimeout(() => { callback(); card.classList.remove("fade-out"); }, 340);
+  setTimeout(() => {
+    callback();
+    card.classList.remove("fade-out");
+  }, 340);
 }
+
 async function loadMembersAndLeaderboard() {
   try {
     const [mRes, lRes] = await Promise.all([fetch("/api/members"), fetch("/api/leaderboard")]);
-    if (mRes.ok) { const mData = await mRes.json(); state.members = mData.members || []; renderMembersDrawer(); }
-    if (lRes.ok) { const lData = await lRes.json(); document.getElementById("prize-pool-amount").textContent = lData.prizePool || "$2,500"; renderLeaderboard(lData.leaders || []); }
-  } catch (e) { console.error("Sync error:", e); }
+    if (mRes.ok) {
+      const mData = await mRes.json();
+      state.members = mData.members || [];
+      renderMembersDrawer();
+    }
+    if (lRes.ok) {
+      const lData = await lRes.json();
+      document.getElementById("prize-pool-amount").textContent = lData.prizePool || "$2,500";
+      renderLeaderboard(lData.leaders || []);
+    }
+  } catch (e) {
+    console.error("Sync error:", e);
+  }
 }
+
 function renderMembersDrawer() {
   const container = document.getElementById("member-list");
   container.innerHTML = "";
   state.members.forEach((m) => {
     const card = document.createElement("div");
     card.className = "member-card";
-    card.innerHTML = \`<img class="member-avatar" src="\${m.photoUrl || ""}" alt="\${m.username}" onerror="this.style.background='#2b3d5c'" /><div><div style="font-weight:700;">@\${m.username}</div><div style="font-size:12px;color:var(--muted);">Ads watched: \${m.adsWatched}</div></div>\`;
+    card.innerHTML = \`
+      <img class="member-avatar" src="\${m.photoUrl || ""}" alt="\${m.username}" onerror="this.style.background='#2b3d5c'" />
+      <div>
+        <div style="font-weight:700;">@\${m.username}</div>
+        <div style="font-size:12px;color:var(--muted);">Ads watched: \${m.adsWatched}</div>
+      </div>
+    \`;
     card.addEventListener("click", () => openMemberCalendar(m));
     container.appendChild(card);
   });
 }
+
 function openMemberCalendar(member) {
   const year = member.year || state.year;
   document.getElementById("calendar-title").textContent = \`@\${member.username} — \${year} Calendar\`;
   const grid = document.getElementById("calendar-grid");
   grid.innerHTML = "";
+
   const cal = member.calendar || {};
   MONTHS.forEach((monthName, idx) => {
     const key = \`\${year}-\${String(idx + 1).padStart(2, "0")}\`;
     const entry = cal[key] || { pts: 0, ads: 0 };
     const cell = document.createElement("div");
     cell.className = "month-cell";
-    cell.innerHTML = \`<div style="font-weight:700;color:var(--accent);">\${monthName}</div><div>pts +\${entry.pts}</div><div>ads \${entry.ads}</div>\`;
+    cell.innerHTML = \`
+      <div style="font-weight:700;color:var(--accent);">\${monthName}</div>
+      <div>pts +\${entry.pts}</div>
+      <div>ads \${entry.ads}</div>
+    \`;
     grid.appendChild(cell);
   });
+
   document.getElementById("calendar-modal").classList.add("open");
 }
+
 function renderLeaderboard(leaders) {
   const list = document.getElementById("leaderboard-list");
   list.innerHTML = "";
@@ -498,53 +745,81 @@ function renderLeaderboard(leaders) {
     list.appendChild(el);
   });
 }
+
 function setDrawerOpen(open) {
   document.getElementById("member-drawer").classList.toggle("open", open);
   document.getElementById("drawer-backdrop").classList.toggle("open", open);
 }
+
 function initSwipeDrawer() {
-  let startX = 0, tracking = false;
+  let startX = 0;
+  let tracking = false;
+
   document.addEventListener("touchstart", (e) => {
     const x = e.touches[0].clientX;
     const drawerOpen = document.getElementById("member-drawer").classList.contains("open");
-    if (x <= 28 || drawerOpen) { startX = x; tracking = true; }
+    if (x <= 28 || drawerOpen) {
+      startX = x;
+      tracking = true;
+    }
   }, { passive: true });
+
   document.addEventListener("touchend", (e) => {
     if (!tracking) return;
-    const delta = e.changedTouches[0].clientX - startX;
+    const endX = e.changedTouches[0].clientX;
+    const delta = endX - startX;
     if (delta > 65) setDrawerOpen(true);
     if (delta < -65) setDrawerOpen(false);
     tracking = false;
   }, { passive: true });
 }
+
 async function handleSubmitAnswer() {
   const checked = document.querySelector("#options-list input[type='checkbox']:checked");
   if (!checked) return;
+
   const replyIdx = Number(checked.value);
   const pts = RANK_POINTS[replyIdx] ?? 0;
   state.points += pts;
   state.answers.push({ qIndex: state.index, replyIdx, pts });
   document.getElementById("session-points").textContent = String(state.points);
+
   if (state.index < MAFIA_SURVEY.length - 1) {
-    fadeToNext(() => { state.index += 1; renderQuestion(); });
+    fadeToNext(() => {
+      state.index += 1;
+      renderQuestion();
+    });
     return;
   }
+
   const res = await fetch("/api/survey/submit", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Telegram-Init-Data": getInitData()
+    },
     body: JSON.stringify({ answers: state.answers, points: state.points })
   });
   const data = await res.json().catch(() => ({}));
-  if (typeof data.triesLeft === "number") { state.triesLeft = data.triesLeft; document.getElementById("tries-left").textContent = String(state.triesLeft); }
+  if (typeof data.triesLeft === "number") {
+    state.triesLeft = data.triesLeft;
+    document.getElementById("tries-left").textContent = String(state.triesLeft);
+  }
+
   fadeToNext(() => {
     document.getElementById("survey-view").style.display = "none";
     document.getElementById("leaderboard-view").style.display = "block";
-    document.getElementById("final-summary").textContent = \`Survey complete. You scored \${data.points ?? state.points} pts. Weekly ad tries remaining: \${state.triesLeft}.\`;
+    document.getElementById("final-summary").textContent =
+      \`Survey complete. You scored \${data.points ?? state.points} pts. Weekly ad tries remaining: \${state.triesLeft}.\`;
     if (data.leaders) renderLeaderboard(data.leaders);
   });
 }
+
 async function handleWatchAd() {
-  const res = await fetch("/api/ad/claim", { method: "POST", headers: { "X-Telegram-Init-Data": getInitData() } });
+  const res = await fetch("/api/ad/claim", {
+    method: "POST",
+    headers: { "X-Telegram-Init-Data": getInitData() }
+  });
   const data = await res.json().catch(() => ({}));
   if (res.ok && typeof data.triesLeft === "number") {
     state.triesLeft = data.triesLeft;
@@ -552,33 +827,47 @@ async function handleWatchAd() {
     await loadMembersAndLeaderboard();
   }
 }
+
 async function bootApp() {
   const splash = document.getElementById("splash-screen");
   const notice = document.getElementById("browser-telegram-notice");
   const appRoot = document.getElementById("app-root");
+
   const legacyBtn = document.getElementById("telegram-login-btn");
   if (legacyBtn) legacyBtn.remove();
+
   if (!isInsideTelegram()) {
-    if (notice) { notice.style.display = "block"; notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter."; }
+    if (notice) {
+      notice.style.display = "block";
+      notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter.";
+    }
     return;
   }
+
   const tg = window.Telegram.WebApp;
   tg.ready();
   tg.expand();
   state.user = tg.initDataUnsafe?.user || null;
+
   await loadMembersAndLeaderboard();
   renderQuestion();
   initSwipeDrawer();
+
   splash.classList.add("hidden");
   appRoot.style.display = "block";
 }
+
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-drawer-btn").addEventListener("click", () => setDrawerOpen(true));
   document.getElementById("close-drawer-btn").addEventListener("click", () => setDrawerOpen(false));
   document.getElementById("drawer-backdrop").addEventListener("click", () => setDrawerOpen(false));
-  document.getElementById("close-calendar-btn").addEventListener("click", () => document.getElementById("calendar-modal").classList.remove("open"));
+  document.getElementById("close-calendar-btn").addEventListener("click", () => {
+    document.getElementById("calendar-modal").classList.remove("open");
+  });
   document.getElementById("submit-answer-btn").addEventListener("click", handleSubmitAnswer);
   document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
   document.getElementById("refresh-leaderboard-btn").addEventListener("click", loadMembersAndLeaderboard);
+
   bootApp();
-});`;
+});
+`;
