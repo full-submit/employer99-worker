@@ -3,7 +3,7 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "kv_namespaces": [
-    { "binding": "MAFIA_KV", "id":"0018f40539484cc2a356b9c68aaf413c" }
+    { "binding": "DB", "id":"0018f40539484cc2a356b9c68aaf413c" }
   ],
   "vars": {
     "WEEKLY_TRIES_MAX": "3",
