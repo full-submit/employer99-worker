@@ -1,15 +1,15 @@
 const RANK_POINTS = [40, 25, 15, 5];
+const WEEKLY_TRIES_MAX = 3;
 
-const DEFAULT_GITHUB_REPO = "full-submit/employer99.github.io";
-const DEFAULT_GITHUB_BRANCH = "main";
-const DEFAULT_GITHUB_IMAGE_PATH = "1797590674120.jpg";
+const DEFAULT_SPLASH_IMAGE =
+  "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg";
 
 const SEED_MEMBERS = [
   {
     username: "don_vance",
     photoUrl: "https://t.me/i/userpic/320/don_vance.jpg",
     adsWatched: 12,
-    weeklyTries: 3,
+    weeklyTries: WEEKLY_TRIES_MAX,
     weekKey: "",
     points: 1820,
     year: 2026,
@@ -33,6 +33,11 @@ function currentMonthKey(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function normalizePath(pathname) {
+  if (!pathname || pathname === "/") return "/";
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
 function parseUsername(initDataHeader) {
   try {
     const params = new URLSearchParams(initDataHeader || "");
@@ -47,16 +52,9 @@ function parseUsername(initDataHeader) {
   return "capo_guest";
 }
 
-function detectImageMimeType(imagePath, fallbackHeader = "") {
-  const lower = String(imagePath || "").toLowerCase();
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".gif")) return "image/gif";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (fallbackHeader.startsWith("image/")) {
-    return fallbackHeader.split(";")[0].trim();
-  }
-  return "image/jpeg";
+function getMaxTries(env) {
+  const n = Number(env && env.WEEKLY_TRIES_MAX);
+  return Number.isInteger(n) && n > 0 ? n : WEEKLY_TRIES_MAX;
 }
 
 async function loadAllMembers(env) {
@@ -79,7 +77,7 @@ async function saveAllMembers(env, map) {
   }
 }
 
-function normalizeMember(map, username) {
+function normalizeMember(map, username, maxTries) {
   const now = new Date();
   const wk = currentWeekKey(now);
   const yr = now.getFullYear();
@@ -89,7 +87,7 @@ function normalizeMember(map, username) {
       username,
       photoUrl: `https://t.me/i/userpic/320/${encodeURIComponent(username)}.jpg`,
       adsWatched: 0,
-      weeklyTries: 3,
+      weeklyTries: maxTries,
       weekKey: wk,
       points: 0,
       year: yr,
@@ -101,10 +99,13 @@ function normalizeMember(map, username) {
   m.calendar = m.calendar || {};
   if (m.weekKey !== wk) {
     m.weekKey = wk;
-    m.weeklyTries = 3;
+    m.weeklyTries = maxTries;
   }
   if (m.year !== yr) {
     m.year = yr;
+  }
+  if (m.weeklyTries > maxTries) {
+    m.weeklyTries = maxTries;
   }
   return m;
 }
@@ -118,6 +119,16 @@ function buildLeaders(map) {
       points: m.points,
       adsWatched: m.adsWatched
     }));
+}
+
+function detectImageMime(pathOrHeader, upstreamMime) {
+  const lower = (pathOrHeader || "").toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (upstreamMime && upstreamMime.startsWith("image/")) return upstreamMime;
+  return "image/jpeg";
 }
 
 function buildSplashBgJs() {
@@ -146,51 +157,11 @@ if (typeof window !== "undefined") {
 `;
 }
 
-async function fetchPrivateGitHubImage(env) {
-  const repo = (env && env.GITHUB_REPO) || DEFAULT_GITHUB_REPO;
-  const branch = (env && env.GITHUB_BRANCH) || DEFAULT_GITHUB_BRANCH;
-  const imagePath = String((env && env.GITHUB_IMAGE_PATH) || DEFAULT_GITHUB_IMAGE_PATH).replace(/^\/+/, "");
-  const token = env && env.GITHUB_TOKEN;
-  const mimeType = detectImageMimeType(imagePath);
-
-  if (token) {
-    const apiUrl = `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(imagePath).replace(/%2F/g, "/")}?ref=${encodeURIComponent(branch)}`;
-    const ghRes = await fetch(apiUrl, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github.raw",
-        "User-Agent": "mafias-online-worker"
-      }
-    });
-    if (ghRes.ok) {
-      const headers = new Headers();
-      headers.set("Content-Type", detectImageMimeType(imagePath, ghRes.headers.get("Content-Type") || ""));
-      headers.set("Cache-Control", "public, max-age=300");
-      return new Response(ghRes.body, {
-        status: 200,
-        headers
-      });
-    }
-  }
-
-  const fallbackUrl = `https://raw.githubusercontent.com/${repo}/refs/heads/${branch}/${imagePath}`;
-  const rawRes = await fetch(fallbackUrl);
-  if (!rawRes.ok) {
-    return new Response("Splash image not found", { status: 404 });
-  }
-  const headers = new Headers();
-  headers.set("Content-Type", detectImageMimeType(imagePath, rawRes.headers.get("Content-Type") || mimeType));
-  headers.set("Cache-Control", "public, max-age=300");
-  return new Response(rawRes.body, {
-    status: 200,
-    headers
-  });
-}
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const path = url.pathname;
+    const path = normalizePath(url.pathname);
+    const maxTries = getMaxTries(env);
 
     if (path === "/" || path === "/index.html") {
       return new Response(HTML_PAGE, {
@@ -219,19 +190,62 @@ export default {
       });
     }
 
-    if (path === "/api/splash-image" && request.method === "GET") {
-      return fetchPrivateGitHubImage(env);
+    if (path === "/api/config" && request.method === "GET") {
+      return Response.json({
+        adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
+        adsgramDebug: String((env && env.ADSGRAM_DEBUG) || "false") === "true",
+        maxWeeklyTries: maxTries,
+        kvBound: Boolean(env && env.MAFIA_KV)
+      });
+    }
+
+    if (path === "/api/splash-image") {
+      const repo = (env && env.GITHUB_REPO) || "full-submit/employer99.github.io";
+      const branch = (env && env.GITHUB_BRANCH) || "main";
+      const imgPath = ((env && env.GITHUB_IMAGE_PATH) || "1797590674120.jpg").replace(/^\/+/, "");
+      const token = env && env.GITHUB_TOKEN;
+
+      let upstream;
+      if (token) {
+        const apiUrl = `https://api.github.com/repos/${repo}/contents/${encodeURI(imgPath)}?ref=${encodeURIComponent(branch)}`;
+        upstream = await fetch(apiUrl, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/vnd.github.raw",
+            "User-Agent": "employer99-worker"
+          }
+        });
+      } else {
+        const rawUrl = `https://raw.githubusercontent.com/${repo}/refs/heads/${branch}/${encodeURI(imgPath)}`;
+        upstream = await fetch(rawUrl);
+        if (!upstream.ok) {
+          upstream = await fetch(DEFAULT_SPLASH_IMAGE);
+        }
+      }
+
+      if (!upstream.ok) {
+        return new Response("Image fetch failed", { status: upstream.status });
+      }
+
+      const headers = new Headers();
+      headers.set("Content-Type", detectImageMime(imgPath, upstream.headers.get("Content-Type")));
+      headers.set("Cache-Control", "public, max-age=300");
+      return new Response(upstream.body, { status: 200, headers });
     }
 
     if (path === "/api/members" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
-      return Response.json({ members: Array.from(membersMap.values()) });
+      return Response.json({
+        maxWeeklyTries: maxTries,
+        members: Array.from(membersMap.values())
+      });
     }
 
     if (path === "/api/leaderboard" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
       return Response.json({
         prizePool: (env && env.PRIZE_POOL) || "$2,500",
+        maxWeeklyTries: maxTries,
         leaders: buildLeaders(membersMap)
       });
     }
@@ -239,11 +253,16 @@ export default {
     if (path === "/api/ad/claim" && request.method === "POST") {
       const membersMap = await loadAllMembers(env);
       const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
-      const member = normalizeMember(membersMap, username);
+      const member = normalizeMember(membersMap, username, maxTries);
 
-      if (member.weeklyTries >= 3) {
+      if (member.weeklyTries >= maxTries) {
         return Response.json(
-          { ok: false, error: "Weekly ad try limit reached (3/week)", triesLeft: member.weeklyTries },
+          {
+            ok: false,
+            error: `Weekly try limit reached (${maxTries}/${maxTries})`,
+            triesLeft: member.weeklyTries,
+            maxWeeklyTries: maxTries
+          },
           { status: 429 }
         );
       }
@@ -258,6 +277,7 @@ export default {
       return Response.json({
         ok: true,
         triesLeft: member.weeklyTries,
+        maxWeeklyTries: maxTries,
         adsWatched: member.adsWatched
       });
     }
@@ -265,11 +285,11 @@ export default {
     if (path === "/api/survey/submit" && request.method === "POST") {
       const membersMap = await loadAllMembers(env);
       const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
-      const member = normalizeMember(membersMap, username);
+      const member = normalizeMember(membersMap, username, maxTries);
 
       if (member.weeklyTries <= 0) {
         return Response.json(
-          { ok: false, error: "No weekly tries left; watch an ad", triesLeft: 0 },
+          { ok: false, error: "No weekly tries left; watch an ad", triesLeft: 0, maxWeeklyTries: maxTries },
           { status: 403 }
         );
       }
@@ -293,6 +313,7 @@ export default {
         points: rankedPoints,
         totalPoints: member.points,
         triesLeft: member.weeklyTries,
+        maxWeeklyTries: maxTries,
         leaders: buildLeaders(membersMap)
       });
     }
@@ -311,212 +332,38 @@ const HTML_PAGE = `<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Mafia's Online</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
   <style>
-    :root {
-      --bg: #070b14;
-      --panel: #101827;
-      --card: #162235;
-      --text: #f3f6fb;
-      --muted: #9fb0c9;
-      --accent: #d4af37;
-      --border: rgba(255, 255, 255, 0.12);
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      overflow-x: hidden;
-    }
-    #splash-screen {
-      position: fixed;
-      inset: 0;
-      z-index: 9999;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      text-align: center;
-      background-color: #0b1936;
-      transition: opacity 0.35s ease;
-    }
-    #splash-screen.hidden {
-      opacity: 0;
-      pointer-events: none;
-      display: none;
-    }
-    #browser-telegram-notice {
-      display: none;
-      margin-top: 16px;
-      max-width: 360px;
-      line-height: 1.5;
-      color: #e2e8f0;
-    }
-    .top-header {
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 16px;
-      background: rgba(16, 24, 39, 0.95);
-      border-bottom: 1px solid var(--border);
-      backdrop-filter: blur(8px);
-    }
-    .menu-btn, .btn {
-      background: var(--card);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 9px 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-gold {
-      background: var(--accent);
-      color: #090d16;
-      border: none;
-    }
-    .prize-pool { text-align: right; line-height: 1.2; }
-    .prize-pool span {
-      display: block;
-      font-size: 11px;
-      color: var(--muted);
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-    }
-    .prize-pool strong { font-size: 16px; color: var(--accent); }
-    .drawer-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.6);
-      z-index: 60;
-      display: none;
-    }
-    .drawer-backdrop.open { display: block; }
-    .member-drawer {
-      position: fixed;
-      top: 0;
-      left: 0;
-      bottom: 0;
-      width: min(84vw, 340px);
-      background: var(--panel);
-      border-right: 1px solid var(--border);
-      z-index: 70;
-      padding: 16px;
-      overflow-y: auto;
-      transform: translateX(-100%);
-      transition: transform 0.22s ease;
-      touch-action: pan-y;
-    }
-    .member-drawer.open { transform: translateX(0); }
-    .member-card {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 10px;
-      margin-bottom: 10px;
-      border-radius: 14px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      cursor: pointer;
-    }
-    .member-avatar {
-      width: 52px;
-      height: 52px;
-      border-radius: 14px;
-      object-fit: cover;
-      background: #24344d;
-      flex-shrink: 0;
-    }
-    .container { max-width: 680px; margin: 0 auto; padding: 18px 16px 48px; }
-    .status-bar {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 16px;
-      padding: 12px 14px;
-      border-radius: 12px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      font-size: 14px;
-    }
-    .survey-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
-      opacity: 1;
-      transform: translateY(0);
-      transition: opacity 0.35s ease, transform 0.35s ease;
-    }
-    .survey-card.fade-out { opacity: 0; transform: translateY(-10px); }
-    .option-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      padding: 12px;
-      margin: 10px 0;
-      border-radius: 12px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      cursor: pointer;
-    }
-    .option-item input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      margin-top: 2px;
-      accent-color: var(--accent);
-    }
-    .leader-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 12px 14px;
-      margin-bottom: 8px;
-      border-radius: 12px;
-      background: var(--card);
-      border: 1px solid var(--border);
-    }
-    .modal {
-      position: fixed;
-      inset: 0;
-      z-index: 90;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      background: rgba(0, 0, 0, 0.72);
-    }
-    .modal.open { display: flex; }
-    .modal-box {
-      width: 100%;
-      max-width: 520px;
-      max-height: 82vh;
-      overflow-y: auto;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px;
-    }
-    .calendar-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      margin-top: 12px;
-    }
-    .month-cell {
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      font-size: 13px;
-    }
+    :root { --bg:#070b14; --panel:#101827; --card:#162235; --text:#f3f6fb; --muted:#9fb0c9; --accent:#d4af37; --border:rgba(255,255,255,0.12); }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow-x:hidden; }
+    #splash-screen { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; background-color:#0b1936; transition:opacity 0.35s ease; }
+    #splash-screen.hidden { opacity:0; pointer-events:none; display:none; }
+    #browser-telegram-notice { display:none; margin-top:16px; max-width:360px; line-height:1.5; color:#e2e8f0; }
+    .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); }
+    .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 13px; font-weight:600; cursor:pointer; }
+    .btn-gold { background:var(--accent); color:#090d16; border:none; }
+    .prize-pool { text-align:right; line-height:1.2; }
+    .prize-pool span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; }
+    .prize-pool strong { font-size:16px; color:var(--accent); }
+    .drawer-backdrop { position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:60; display:none; }
+    .drawer-backdrop.open { display:block; }
+    .member-drawer { position:fixed; top:0; left:0; bottom:0; width:min(84vw,340px); background:var(--panel); border-right:1px solid var(--border); z-index:70; padding:16px; overflow-y:auto; transform:translateX(-100%); transition:transform 0.22s ease; touch-action:pan-y; }
+    .member-drawer.open { transform:translateX(0); }
+    .member-card { display:flex; align-items:center; gap:12px; padding:10px; margin-bottom:10px; border-radius:14px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
+    .member-avatar { width:52px; height:52px; border-radius:14px; object-fit:cover; background:#24344d; flex-shrink:0; }
+    .container { max-width:680px; margin:0 auto; padding:18px 16px 48px; }
+    .status-bar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-bottom:16px; padding:12px 14px; border-radius:12px; background:var(--panel); border:1px solid var(--border); font-size:14px; }
+    .survey-card { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:20px; opacity:1; transform:translateY(0); transition:opacity 0.35s ease, transform 0.35s ease; }
+    .survey-card.fade-out { opacity:0; transform:translateY(-10px); }
+    .option-item { display:flex; align-items:flex-start; gap:12px; padding:12px; margin:10px 0; border-radius:12px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
+    .option-item input[type="checkbox"] { width:18px; height:18px; margin-top:2px; accent-color:var(--accent); }
+    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; margin-bottom:8px; border-radius:12px; background:var(--card); border:1px solid var(--border); }
+    .modal { position:fixed; inset:0; z-index:90; display:none; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.72); }
+    .modal.open { display:flex; }
+    .modal-box { width:100%; max-width:520px; max-height:82vh; overflow-y:auto; background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:18px; }
+    .calendar-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:12px; }
+    .month-cell { padding:10px 12px; border-radius:12px; background:var(--card); border:1px solid var(--border); font-size:13px; }
   </style>
 </head>
 <body>
@@ -527,7 +374,6 @@ const HTML_PAGE = `<!DOCTYPE html>
     </div>
     <p id="browser-telegram-notice"></p>
   </div>
-
   <div id="edge-swipe-zone" style="position:fixed;top:0;left:0;bottom:0;width:24px;z-index:35;"></div>
   <div id="drawer-backdrop" class="drawer-backdrop"></div>
   <aside id="member-drawer" class="member-drawer" aria-label="Mafia Members">
@@ -537,7 +383,6 @@ const HTML_PAGE = `<!DOCTYPE html>
     </div>
     <div id="member-list"></div>
   </aside>
-
   <div id="app-root" style="display:none;">
     <header class="top-header">
       <button id="open-drawer-btn" class="menu-btn">☰ Members</button>
@@ -546,14 +391,12 @@ const HTML_PAGE = `<!DOCTYPE html>
         <strong id="prize-pool-amount">$2,500</strong>
       </div>
     </header>
-
     <main class="container">
       <div class="status-bar">
-        <div>Weekly Ad Tries Left: <strong id="tries-left">3</strong> / 3</div>
+        <div>Weekly Tries Left: <strong id="tries-left">3</strong> / <strong id="tries-max">3</strong></div>
         <div>Current Score: <strong id="session-points">0</strong> pts</div>
         <button id="watch-ad-btn" class="btn btn-gold">Watch Ad (+1 Try)</button>
       </div>
-
       <section id="survey-view" class="survey-card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <small id="question-counter" style="color:var(--muted);">Question 1 of 30</small>
@@ -565,7 +408,6 @@ const HTML_PAGE = `<!DOCTYPE html>
           <button id="submit-answer-btn" class="btn btn-gold">Submit &amp; Next</button>
         </div>
       </section>
-
       <section id="leaderboard-view" class="survey-card" style="display:none;">
         <h2 style="margin-top:0;">Top Mafia Leaderboard</h2>
         <p id="final-summary" style="color:var(--muted);"></p>
@@ -576,7 +418,6 @@ const HTML_PAGE = `<!DOCTYPE html>
       </section>
     </main>
   </div>
-
   <div id="calendar-modal" class="modal">
     <div class="modal-box">
       <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -586,7 +427,6 @@ const HTML_PAGE = `<!DOCTYPE html>
       <div id="calendar-grid" class="calendar-grid"></div>
     </div>
   </div>
-
   <script type="module">
     import { applySplashBackground } from "./SplashBackgroundFile.js";
     applySplashBackground("splash-screen");
@@ -595,13 +435,8 @@ const HTML_PAGE = `<!DOCTYPE html>
 </body>
 </html>`;
 
-const INDEX_JS = `const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December"
-];
-
+const INDEX_JS = `const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const RANK_POINTS = [40, 25, 15, 5];
-
 const MAFIA_SURVEY = [
   { q: "Rival crews test our docks every single midnight", opts: ["Deploy silent snipers across every pier before dawn", "Negotiate a temporary truce with dock union bosses", "Send rookie runners to count their incoming crates", "Ignore the noise and lock the warehouse gates"] },
   { q: "A trusted captain hides cash inside ledger books", opts: ["Audit every account quietly before confronting him alone", "Freeze his family accounts and seize his cars", "Ask another lieutenant to copy his missing pages", "Wait until the monthly payroll meeting to ask"] },
@@ -634,259 +469,118 @@ const MAFIA_SURVEY = [
   { q: "Winter storm blocks mountain passes for two weeks", opts: ["Stock regional depots early and pause long hauls", "Shift distribution to coastal rail lines instead", "Offer discounts to buyers accepting delayed dates", "Wait out weather before scheduling next drop"] },
   { q: "Final succession vote arrives with tied family houses", opts: ["Call unanimous council oath honoring legacy rules", "Split operational spheres evenly under one banner", "Appoint neutral elder as temporary acting boss", "Hold revote after cooling off period ends"] }
 ];
-
-const state = {
-  index: 0,
-  points: 0,
-  triesLeft: 3,
-  answers: [],
-  year: new Date().getFullYear(),
-  members: [],
-  user: null
-};
-
-function isInsideTelegram() {
-  const tg = window.Telegram && window.Telegram.WebApp;
-  if (!tg) return false;
-  return Boolean((tg.initData && tg.initData.length > 0) || (tg.initDataUnsafe && tg.initDataUnsafe.user));
+const state = { index:0, points:0, triesLeft:3, maxTries:3, answers:[], year:new Date().getFullYear(), members:[], user:null };
+let adsgramController = null;
+function isInsideTelegram() { const tg = window.Telegram && window.Telegram.WebApp; return Boolean(tg && ((tg.initData && tg.initData.length > 0) || (tg.initDataUnsafe && tg.initDataUnsafe.user))); }
+function getInitData() { return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || ""; }
+function getAdsgramController(blockId, debug = false) {
+  if (!blockId || !window.Adsgram || typeof window.Adsgram.init !== "function") return null;
+  if (!adsgramController) adsgramController = window.Adsgram.init({ blockId: String(blockId), debug: Boolean(debug), debugConsole: Boolean(debug) });
+  return adsgramController;
 }
-
-function getInitData() {
-  return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || "";
-}
-
 function renderQuestion() {
   const item = MAFIA_SURVEY[state.index];
   document.getElementById("question-counter").textContent = \`Question \${state.index + 1} of \${MAFIA_SURVEY.length}\`;
   document.getElementById("question-text").textContent = item.q;
-  const list = document.getElementById("options-list");
-  list.innerHTML = "";
-
+  const list = document.getElementById("options-list"); list.innerHTML = "";
   item.opts.forEach((opt, i) => {
-    const label = document.createElement("label");
-    label.className = "option-item";
+    const label = document.createElement("label"); label.className = "option-item";
     label.innerHTML = \`<input type="checkbox" name="reply" value="\${i}" /><span>\${opt}</span>\`;
     const cb = label.querySelector("input");
-    cb.addEventListener("change", () => {
-      list.querySelectorAll("input[type='checkbox']").forEach((el) => {
-        if (el !== cb) el.checked = false;
-      });
-    });
+    cb.addEventListener("change", () => list.querySelectorAll("input[type='checkbox']").forEach((el) => { if (el !== cb) el.checked = false; }));
     list.appendChild(label);
   });
-
-  const btn = document.getElementById("submit-answer-btn");
-  btn.textContent = state.index === MAFIA_SURVEY.length - 1 ? "Finish & Rank" : "Submit & Next";
+  document.getElementById("submit-answer-btn").textContent = state.index === MAFIA_SURVEY.length - 1 ? "Finish & Rank" : "Submit & Next";
 }
-
-function fadeToNext(callback) {
-  const card = document.getElementById("survey-view");
-  card.classList.add("fade-out");
-  setTimeout(() => {
-    callback();
-    card.classList.remove("fade-out");
-  }, 340);
-}
-
+function fadeToNext(cb) { const card = document.getElementById("survey-view"); card.classList.add("fade-out"); setTimeout(() => { cb(); card.classList.remove("fade-out"); }, 340); }
 async function loadMembersAndLeaderboard() {
   try {
     const [mRes, lRes] = await Promise.all([fetch("/api/members"), fetch("/api/leaderboard")]);
-    if (mRes.ok) {
-      const mData = await mRes.json();
-      state.members = mData.members || [];
-      renderMembersDrawer();
-    }
-    if (lRes.ok) {
-      const lData = await lRes.json();
-      document.getElementById("prize-pool-amount").textContent = lData.prizePool || "$2,500";
-      renderLeaderboard(lData.leaders || []);
-    }
-  } catch (e) {
-    console.error("Sync error:", e);
-  }
+    if (mRes.ok) { const mData = await mRes.json(); state.members = mData.members || []; if (mData.maxWeeklyTries) state.maxTries = mData.maxWeeklyTries; renderMembersDrawer(); }
+    if (lRes.ok) { const lData = await lRes.json(); document.getElementById("prize-pool-amount").textContent = lData.prizePool || "$2,500"; if (lData.maxWeeklyTries) state.maxTries = lData.maxWeeklyTries; renderLeaderboard(lData.leaders || []); }
+    document.getElementById("tries-max").textContent = String(state.maxTries);
+  } catch (e) { console.error("Sync error:", e); }
 }
-
 function renderMembersDrawer() {
-  const container = document.getElementById("member-list");
-  container.innerHTML = "";
+  const container = document.getElementById("member-list"); container.innerHTML = "";
   state.members.forEach((m) => {
-    const card = document.createElement("div");
-    card.className = "member-card";
-    card.innerHTML = \`
-      <img class="member-avatar" src="\${m.photoUrl || ""}" alt="\${m.username}" onerror="this.style.background='#2b3d5c'" />
-      <div>
-        <div style="font-weight:700;">@\${m.username}</div>
-        <div style="font-size:12px;color:var(--muted);">Ads watched: \${m.adsWatched}</div>
-      </div>
-    \`;
-    card.addEventListener("click", () => openMemberCalendar(m));
-    container.appendChild(card);
+    const card = document.createElement("div"); card.className = "member-card";
+    card.innerHTML = \`<img class="member-avatar" src="\${m.photoUrl || ""}" alt="\${m.username}" onerror="this.style.background='#2b3d5c'" /><div><div style="font-weight:700;">@\${m.username}</div><div style="font-size:12px;color:var(--muted);">Ads watched: \${m.adsWatched}</div></div>\`;
+    card.addEventListener("click", () => openMemberCalendar(m)); container.appendChild(card);
   });
 }
-
 function openMemberCalendar(member) {
   const year = member.year || state.year;
   document.getElementById("calendar-title").textContent = \`@\${member.username} — \${year} Calendar\`;
-  const grid = document.getElementById("calendar-grid");
-  grid.innerHTML = "";
-
+  const grid = document.getElementById("calendar-grid"); grid.innerHTML = "";
   const cal = member.calendar || {};
   MONTHS.forEach((monthName, idx) => {
     const key = \`\${year}-\${String(idx + 1).padStart(2, "0")}\`;
     const entry = cal[key] || { pts: 0, ads: 0 };
-    const cell = document.createElement("div");
-    cell.className = "month-cell";
-    cell.innerHTML = \`
-      <div style="font-weight:700;color:var(--accent);">\${monthName}</div>
-      <div>pts +\${entry.pts}</div>
-      <div>ads \${entry.ads}</div>
-    \`;
+    const cell = document.createElement("div"); cell.className = "month-cell";
+    cell.innerHTML = \`<div style="font-weight:700;color:var(--accent);">\${monthName}</div><div>pts +\${entry.pts}</div><div>ads \${entry.ads}</div>\`;
     grid.appendChild(cell);
   });
-
   document.getElementById("calendar-modal").classList.add("open");
 }
-
 function renderLeaderboard(leaders) {
-  const list = document.getElementById("leaderboard-list");
-  list.innerHTML = "";
-  leaders.forEach((row, i) => {
-    const el = document.createElement("div");
-    el.className = "leader-row";
-    el.innerHTML = \`<div><strong>#\${i + 1}</strong> @\${row.username}</div><div><strong>\${row.points}</strong> pts</div>\`;
-    list.appendChild(el);
-  });
+  const list = document.getElementById("leaderboard-list"); list.innerHTML = "";
+  leaders.forEach((row, i) => { const el = document.createElement("div"); el.className = "leader-row"; el.innerHTML = \`<div><strong>#\${i + 1}</strong> @\${row.username}</div><div><strong>\${row.points}</strong> pts</div>\`; list.appendChild(el); });
 }
-
-function setDrawerOpen(open) {
-  document.getElementById("member-drawer").classList.toggle("open", open);
-  document.getElementById("drawer-backdrop").classList.toggle("open", open);
-}
-
+function setDrawerOpen(open) { document.getElementById("member-drawer").classList.toggle("open", open); document.getElementById("drawer-backdrop").classList.toggle("open", open); }
 function initSwipeDrawer() {
-  let startX = 0;
-  let tracking = false;
-
-  document.addEventListener("touchstart", (e) => {
-    const x = e.touches[0].clientX;
-    const drawerOpen = document.getElementById("member-drawer").classList.contains("open");
-    if (x <= 28 || drawerOpen) {
-      startX = x;
-      tracking = true;
-    }
-  }, { passive: true });
-
-  document.addEventListener("touchend", (e) => {
-    if (!tracking) return;
-    const endX = e.changedTouches[0].clientX;
-    const delta = endX - startX;
-    if (delta > 65) setDrawerOpen(true);
-    if (delta < -65) setDrawerOpen(false);
-    tracking = false;
-  }, { passive: true });
+  let startX = 0, tracking = false;
+  document.addEventListener("touchstart", (e) => { const x = e.touches[0].clientX; const open = document.getElementById("member-drawer").classList.contains("open"); if (x <= 28 || open) { startX = x; tracking = true; } }, { passive: true });
+  document.addEventListener("touchend", (e) => { if (!tracking) return; const delta = e.changedTouches[0].clientX - startX; if (delta > 65) setDrawerOpen(true); if (delta < -65) setDrawerOpen(false); tracking = false; }, { passive: true });
 }
-
 async function handleSubmitAnswer() {
   const checked = document.querySelector("#options-list input[type='checkbox']:checked");
   if (!checked) return;
-
-  const replyIdx = Number(checked.value);
-  const pts = RANK_POINTS[replyIdx] ?? 0;
-  state.points += pts;
-  state.answers.push({ qIndex: state.index, replyIdx, pts });
+  const replyIdx = Number(checked.value); const pts = RANK_POINTS[replyIdx] ?? 0;
+  state.points += pts; state.answers.push({ qIndex: state.index, replyIdx, pts });
   document.getElementById("session-points").textContent = String(state.points);
-
-  if (state.index < MAFIA_SURVEY.length - 1) {
-    fadeToNext(() => {
-      state.index += 1;
-      renderQuestion();
-    });
-    return;
-  }
-
-  const res = await fetch("/api/survey/submit", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Telegram-Init-Data": getInitData()
-    },
-    body: JSON.stringify({ answers: state.answers, points: state.points })
-  });
+  if (state.index < MAFIA_SURVEY.length - 1) { fadeToNext(() => { state.index += 1; renderQuestion(); }); return; }
+  const res = await fetch("/api/survey/submit", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() }, body: JSON.stringify({ answers: state.answers, points: state.points }) });
   const data = await res.json().catch(() => ({}));
-  if (typeof data.triesLeft === "number") {
-    state.triesLeft = data.triesLeft;
-    document.getElementById("tries-left").textContent = String(state.triesLeft);
-  }
-
+  if (typeof data.triesLeft === "number") { state.triesLeft = data.triesLeft; document.getElementById("tries-left").textContent = String(state.triesLeft); }
   fadeToNext(() => {
-    document.getElementById("survey-view").style.display = "none";
-    document.getElementById("leaderboard-view").style.display = "block";
-    document.getElementById("final-summary").textContent =
-      \`Survey complete. You scored \${data.points ?? state.points} pts. Weekly ad tries remaining: \${state.triesLeft}.\`;
+    document.getElementById("survey-view").style.display = "none"; document.getElementById("leaderboard-view").style.display = "block";
+    document.getElementById("final-summary").textContent = \`Survey complete. You scored \${data.points ?? state.points} pts. Weekly tries remaining: \${state.triesLeft} / \${state.maxTries}.\`;
     if (data.leaders) renderLeaderboard(data.leaders);
   });
 }
-
 async function handleWatchAd() {
-  const res = await fetch("/api/ad/claim", {
-    method: "POST",
-    headers: { "X-Telegram-Init-Data": getInitData() }
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok && typeof data.triesLeft === "number") {
-    state.triesLeft = data.triesLeft;
-    document.getElementById("tries-left").textContent = String(state.triesLeft);
-    await loadMembersAndLeaderboard();
+  const btn = document.getElementById("watch-ad-btn");
+  if (btn) btn.disabled = true;
+  try {
+    const cfgRes = await fetch("/api/config").catch(() => null);
+    const cfg = cfgRes && cfgRes.ok ? await cfgRes.json().catch(() => ({})) : {};
+    const controller = getAdsgramController(cfg.adsgramBlockId, cfg.adsgramDebug);
+    if (controller) await controller.show();
+    const res = await fetch("/api/ad/claim", { method: "POST", headers: { "X-Telegram-Init-Data": getInitData() } });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && typeof data.triesLeft === "number") { state.triesLeft = data.triesLeft; document.getElementById("tries-left").textContent = String(state.triesLeft); await loadMembersAndLeaderboard(); }
+  } catch (err) {
+    console.warn("AdsGram ad skipped or failed:", err);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
-
 async function bootApp() {
-  const splash = document.getElementById("splash-screen");
-  const notice = document.getElementById("browser-telegram-notice");
-  const appRoot = document.getElementById("app-root");
-
-  const legacyBtn = document.getElementById("telegram-login-btn");
-  if (legacyBtn) legacyBtn.remove();
-
-  if (!isInsideTelegram()) {
-    if (notice) {
-      notice.style.display = "block";
-      notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter.";
-    }
-    return;
-  }
-
-  const tg = window.Telegram.WebApp;
-  tg.ready();
-  tg.expand();
-  state.user = tg.initDataUnsafe?.user || null;
-
-  await loadMembersAndLeaderboard();
-  renderQuestion();
-  initSwipeDrawer();
-
-  splash.classList.add("hidden");
-  appRoot.style.display = "block";
+  const splash = document.getElementById("splash-screen"), notice = document.getElementById("browser-telegram-notice"), appRoot = document.getElementById("app-root");
+  const legacyBtn = document.getElementById("telegram-login-btn"); if (legacyBtn) legacyBtn.remove();
+  if (!isInsideTelegram()) { if (notice) { notice.style.display = "block"; notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter."; } return; }
+  const tg = window.Telegram.WebApp; tg.ready(); tg.expand(); state.user = tg.initDataUnsafe?.user || null;
+  await loadMembersAndLeaderboard(); renderQuestion(); initSwipeDrawer(); splash.classList.add("hidden"); appRoot.style.display = "block";
 }
-
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-drawer-btn").addEventListener("click", () => setDrawerOpen(true));
   document.getElementById("close-drawer-btn").addEventListener("click", () => setDrawerOpen(false));
   document.getElementById("drawer-backdrop").addEventListener("click", () => setDrawerOpen(false));
-  document.getElementById("close-calendar-btn").addEventListener("click", () => {
-    document.getElementById("calendar-modal").classList.remove("open");
-  });
+  document.getElementById("close-calendar-btn").addEventListener("click", () => document.getElementById("calendar-modal").classList.remove("open"));
   document.getElementById("submit-answer-btn").addEventListener("click", handleSubmitAnswer);
   document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
   document.getElementById("refresh-leaderboard-btn").addEventListener("click", loadMembersAndLeaderboard);
-
   bootApp();
 });
 `;
-if (path === "/api/config" && request.method === "GET") {
-  return Response.json({
-    adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
-    adsgramDebug: String((env && env.ADSGRAM_DEBUG) || "false") === "true",
-    maxWeeklyTries: maxTries
-  });
-}
