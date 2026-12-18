@@ -1,6 +1,8 @@
 const RANK_POINTS = [40, 25, 15, 5];
 const WEEKLY_TRIES_MAX = 3;
 const AD_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+const BETA_MEMBER_THRESHOLD = 5;
+const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 
 const DEFAULT_SPLASH_IMAGE =
   "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg";
@@ -65,6 +67,31 @@ function getCooldownMs(env) {
     return minutes * 60 * 1000;
   }
   return AD_COOLDOWN_MS;
+}
+
+function isDebugEnabled(env) {
+  return String((env && env.ADSGRAM_DEBUG) || "false") === "true";
+}
+
+function computeStageStatus(memberCount, adsgramDebug) {
+  const isDebug = Boolean(adsgramDebug);
+  const betaActive = isDebug || memberCount >= BETA_MEMBER_THRESHOLD;
+  const prizePoolActive = isDebug || memberCount >= PRIZE_POOL_MEMBER_THRESHOLD;
+  const stage = prizePoolActive ? "live" : betaActive ? "beta" : "pre-beta";
+
+  return {
+    memberCount,
+    betaThreshold: BETA_MEMBER_THRESHOLD,
+    prizePoolThreshold: PRIZE_POOL_MEMBER_THRESHOLD,
+    betaActive,
+    prizePoolActive,
+    stage,
+    notice: prizePoolActive
+      ? "Top Mafia Prize Pool is active."
+      : betaActive
+        ? `Beta active (${memberCount}/${PRIZE_POOL_MEMBER_THRESHOLD} members). Prize pool coming soon.`
+        : `Waiting for members (${memberCount}/${BETA_MEMBER_THRESHOLD} for Beta, ${PRIZE_POOL_MEMBER_THRESHOLD} for Prize Pool).`
+  };
 }
 
 function getKvBinding(env) {
@@ -222,6 +249,7 @@ export default {
     const path = normalizePath(url.pathname);
     const maxTries = getMaxTries(env);
     const cooldownMs = getCooldownMs(env);
+    const adsgramDebug = isDebugEnabled(env);
 
     if (path === "/" || path === "/index.html") {
       return new Response(HTML_PAGE, {
@@ -253,11 +281,14 @@ export default {
     if (path === "/api/config" && request.method === "GET") {
       const kvBound = Boolean(getKvBinding(env));
       const d1Bound = Boolean(getD1Binding(env));
+      const membersMap = await loadAllMembers(env);
+      const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       return Response.json({
         adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
-        adsgramDebug: String((env && env.ADSGRAM_DEBUG) || "false") === "true",
+        adsgramDebug,
         maxWeeklyTries: maxTries,
         cooldownMs,
+        stageStatus,
         dbBinding: env && env.DB ? "DB" : null,
         kvBound,
         d1Bound,
@@ -301,18 +332,22 @@ export default {
 
     if (path === "/api/members" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
+      const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       return Response.json({
         maxWeeklyTries: maxTries,
         cooldownMs,
+        stageStatus,
         members: Array.from(membersMap.values())
       });
     }
 
     if (path === "/api/leaderboard" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
+      const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       return Response.json({
-        prizePool: (env && env.PRIZE_POOL) || "$2,500",
+        prizePool: stageStatus.prizePoolActive ? ((env && env.PRIZE_POOL) || "$2,500") : "Coming Soon",
         maxWeeklyTries: maxTries,
+        stageStatus,
         leaders: buildLeaders(membersMap)
       });
     }
@@ -455,7 +490,9 @@ const HTML_PAGE = `<!DOCTYPE html>
     * { box-sizing:border-box; }
     body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow-x:hidden; }
     #splash-screen { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; background-color:#0b1936; transition:opacity 0.35s ease; }
-    #splash-screen.hidden { opacity:0; pointer-events:none; display:none; }
+    #splash-screen.minimized { position:relative; inset:auto; z-index:20; padding:14px 16px; border-bottom:1px solid var(--border); flex-direction:row; justify-content:space-between; gap:12px; text-align:left; }
+    #splash-screen.minimized h1 { margin:0; font-size:16px; }
+    #splash-screen.minimized p { margin:2px 0 0; font-size:12px; }
     #browser-telegram-notice { display:none; margin-top:16px; max-width:360px; line-height:1.5; color:#e2e8f0; }
     .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); }
     .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 13px; font-weight:600; cursor:pointer; }
@@ -464,6 +501,7 @@ const HTML_PAGE = `<!DOCTYPE html>
     .prize-pool { text-align:right; line-height:1.2; }
     .prize-pool span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; }
     .prize-pool strong { font-size:16px; color:var(--accent); }
+    .stage-banner { margin-bottom:14px; padding:10px 14px; border-radius:12px; background:var(--panel); border:1px solid rgba(212,175,55,0.35); color:var(--text); font-size:13px; }
     .drawer-backdrop { position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:60; display:none; }
     .drawer-backdrop.open { display:block; }
     .member-drawer { position:fixed; top:0; left:0; bottom:0; width:min(84vw,340px); background:var(--panel); border-right:1px solid var(--border); z-index:70; padding:16px; overflow-y:auto; transform:translateX(-100%); transition:transform 0.22s ease; touch-action:pan-y; }
@@ -490,6 +528,9 @@ const HTML_PAGE = `<!DOCTYPE html>
       <h1>Mafia's Online</h1>
       <p id="splash-status">Loading syndicate briefing...</p>
     </div>
+    <div style="margin-top:14px;display:flex;gap:10px;align-items:center;">
+      <button id="enter-app-btn" class="btn btn-gold" style="display:none;">Enter Syndicate</button>
+    </div>
     <p id="browser-telegram-notice"></p>
   </div>
   <div id="edge-swipe-zone" style="position:fixed;top:0;left:0;bottom:0;width:24px;z-index:35;"></div>
@@ -506,10 +547,11 @@ const HTML_PAGE = `<!DOCTYPE html>
       <button id="open-drawer-btn" class="menu-btn">☰ Members</button>
       <div class="prize-pool">
         <span>Top Mafia Prize Pool</span>
-        <strong id="prize-pool-amount">$2,500</strong>
+        <strong id="prize-pool-amount">Coming Soon</strong>
       </div>
     </header>
     <main class="container">
+      <div id="stage-notice-banner" class="stage-banner">Loading stage status...</div>
       <div class="status-bar">
         <div>Weekly Tries Left: <strong id="tries-left">3</strong> / <strong id="tries-max">3</strong></div>
         <div>Current Score: <strong id="session-points">0</strong> pts</div>
@@ -587,7 +629,12 @@ const MAFIA_SURVEY = [
   { q: "Winter storm blocks mountain passes for two weeks", opts: ["Stock regional depots early and pause long hauls", "Shift distribution to coastal rail lines instead", "Offer discounts to buyers accepting delayed dates", "Wait out weather before scheduling next drop"] },
   { q: "Final succession vote arrives with tied family houses", opts: ["Call unanimous council oath honoring legacy rules", "Split operational spheres evenly under one banner", "Appoint neutral elder as temporary acting boss", "Hold revote after cooling off period ends"] }
 ];
-const state = { index:0, points:0, triesLeft:3, maxTries:3, nextAdAt:0, answers:[], year:new Date().getFullYear(), members:[], user:null };
+const state = {
+  index:0, points:0, triesLeft:3, maxTries:3, nextAdAt:0, answers:[],
+  year:new Date().getFullYear(), members:[], user:null, adsgramDebug:false,
+  prizePool:"$2,500",
+  stageStatus:{ memberCount:0, betaThreshold:5, prizePoolThreshold:15, betaActive:false, prizePoolActive:false, stage:"pre-beta", notice:"Loading syndicate status..." }
+};
 let adsgramController = null;
 function isInsideTelegram() { const tg = window.Telegram && window.Telegram.WebApp; return Boolean(tg && ((tg.initData && tg.initData.length > 0) || (tg.initDataUnsafe && tg.initDataUnsafe.user))); }
 function getInitData() { return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || ""; }
@@ -621,6 +668,31 @@ function syncAdButtonState() {
   btn.disabled = false;
   btn.textContent = "Watch Ad (+1 Try)";
 }
+function applyStageNotices() {
+  const count = state.members.length || state.stageStatus.memberCount || 0;
+  const isDebug = Boolean(state.adsgramDebug);
+  const betaActive = isDebug || count >= 5;
+  const prizePoolActive = isDebug || count >= 15;
+  const stageLabel = prizePoolActive ? "LIVE" : betaActive ? "BETA" : "ONBOARDING";
+  const poolEl = document.getElementById("prize-pool-amount");
+  if (poolEl) poolEl.textContent = prizePoolActive ? (state.prizePool || "$2,500") : "Coming Soon";
+  const banner = document.getElementById("stage-notice-banner");
+  if (banner) {
+    banner.textContent = prizePoolActive
+      ? \`[\${stageLabel}] Prize Pool is active (\${count} members).\`
+      : betaActive
+        ? \`[\${stageLabel}] App is in Beta (\${count}/15 members). Prize Pool coming soon.\`
+        : \`[\${stageLabel}] Waiting for members (\${count}/5 for Beta, \${count}/15 for Prize Pool).\`;
+  }
+  const splashStatus = document.getElementById("splash-status");
+  if (splashStatus) {
+    splashStatus.textContent = prizePoolActive
+      ? "Syndicate LIVE — Prize Pool active."
+      : betaActive
+        ? \`Syndicate BETA (\${count}/15) — Prize Pool coming soon.\`
+        : \`Syndicate onboarding (\${count}/5 Beta • \${count}/15 Prize Pool).\`;
+  }
+}
 function getAdsgramController(blockId, debug = false) {
   if (!blockId || !window.Adsgram || typeof window.Adsgram.init !== "function") return null;
   if (!adsgramController) adsgramController = window.Adsgram.init({ blockId: String(blockId), debug: Boolean(debug), debugConsole: Boolean(debug) });
@@ -643,20 +715,28 @@ function renderQuestion() {
 function fadeToNext(cb) { const card = document.getElementById("survey-view"); card.classList.add("fade-out"); setTimeout(() => { cb(); card.classList.remove("fade-out"); }, 340); }
 async function loadMembersAndLeaderboard() {
   try {
-    const [mRes, lRes] = await Promise.all([fetch("/api/members"), fetch("/api/leaderboard")]);
+    const [cfgRes, mRes, lRes] = await Promise.all([fetch("/api/config"), fetch("/api/members"), fetch("/api/leaderboard")]);
+    if (cfgRes.ok) {
+      const cfg = await cfgRes.json();
+      state.adsgramDebug = Boolean(cfg.adsgramDebug);
+      if (cfg.stageStatus) state.stageStatus = cfg.stageStatus;
+    }
     if (mRes.ok) {
       const mData = await mRes.json();
       state.members = mData.members || [];
       if (mData.maxWeeklyTries) state.maxTries = mData.maxWeeklyTries;
+      if (mData.stageStatus) state.stageStatus = mData.stageStatus;
       renderMembersDrawer();
     }
     if (lRes.ok) {
       const lData = await lRes.json();
-      document.getElementById("prize-pool-amount").textContent = lData.prizePool || "$2,500";
+      if (lData.prizePool && lData.prizePool !== "Coming Soon") state.prizePool = lData.prizePool;
       if (lData.maxWeeklyTries) state.maxTries = lData.maxWeeklyTries;
+      if (lData.stageStatus) state.stageStatus = lData.stageStatus;
       renderLeaderboard(lData.leaders || []);
     }
     document.getElementById("tries-max").textContent = String(state.maxTries);
+    applyStageNotices();
     syncAdButtonState();
   } catch (e) { console.error("Sync error:", e); }
 }
@@ -741,11 +821,20 @@ async function handleWatchAd() {
   }
 }
 async function bootApp() {
-  const splash = document.getElementById("splash-screen"), notice = document.getElementById("browser-telegram-notice"), appRoot = document.getElementById("app-root");
+  const splash = document.getElementById("splash-screen"), notice = document.getElementById("browser-telegram-notice"), appRoot = document.getElementById("app-root"), enterBtn = document.getElementById("enter-app-btn");
   const legacyBtn = document.getElementById("telegram-login-btn"); if (legacyBtn) legacyBtn.remove();
   if (!isInsideTelegram()) { if (notice) { notice.style.display = "block"; notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter."; } return; }
   const tg = window.Telegram.WebApp; tg.ready(); tg.expand(); state.user = tg.initDataUnsafe?.user || null;
-  await loadMembersAndLeaderboard(); renderQuestion(); initSwipeDrawer(); syncAdButtonState(); setInterval(syncAdButtonState, 1000); splash.classList.add("hidden"); appRoot.style.display = "block";
+  await loadMembersAndLeaderboard();
+  renderQuestion();
+  initSwipeDrawer();
+  syncAdButtonState();
+  setInterval(syncAdButtonState, 1000);
+  appRoot.style.display = "block";
+  if (enterBtn) {
+    enterBtn.style.display = "inline-block";
+    enterBtn.onclick = () => { splash.classList.add("minimized"); enterBtn.style.display = "none"; };
+  }
 }
 document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("open-drawer-btn").addEventListener("click", () => setDrawerOpen(true));
