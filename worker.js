@@ -286,6 +286,7 @@ export default {
       return Response.json({
         adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
         adsgramDebug,
+        channelUrl: (env && env.CHANNEL_URL) || "https://t.me/mafias_online_channel",
         maxWeeklyTries: maxTries,
         cooldownMs,
         stageStatus,
@@ -349,6 +350,29 @@ export default {
         maxWeeklyTries: maxTries,
         stageStatus,
         leaders: buildLeaders(membersMap)
+      });
+    }
+
+    if (path === "/api/export.txt" && request.method === "GET") {
+      const membersMap = await loadAllMembers(env);
+      const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
+      const leaders = buildLeaders(membersMap);
+      const lines = [
+        "MAFIA'S ONLINE - SYNDICATE EXPORT",
+        `Generated: ${new Date().toISOString()}`,
+        `Stage: ${stageStatus.stage} (${stageStatus.memberCount} members)`,
+        `Notice: ${stageStatus.notice}`,
+        "",
+        "LEADERBOARD",
+        ...leaders.map((r, i) => `${i + 1}. @${r.username} - ${r.points} pts (${r.adsWatched} ads)`),
+        ""
+      ];
+      return new Response(lines.join("\n"), {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="mafias-online-export.txt"',
+          "Cache-Control": "no-cache"
+        }
       });
     }
 
@@ -487,15 +511,16 @@ const HTML_PAGE = `<!DOCTYPE html>
   <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
   <style>
     :root { --bg:#070b14; --panel:#101827; --card:#162235; --text:#f3f6fb; --muted:#9fb0c9; --accent:#d4af37; --border:rgba(255,255,255,0.12); }
-    * { box-sizing:border-box; }
+    * { box-sizing:border-box; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
     body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow-x:hidden; }
+    a.btn, button.btn, .menu-btn { text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
     #splash-screen { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; background-color:#0b1936; transition:opacity 0.35s ease; }
     #splash-screen.minimized { position:relative; inset:auto; z-index:20; padding:14px 16px; border-bottom:1px solid var(--border); flex-direction:row; justify-content:space-between; gap:12px; text-align:left; }
     #splash-screen.minimized h1 { margin:0; font-size:16px; }
     #splash-screen.minimized p { margin:2px 0 0; font-size:12px; }
     #browser-telegram-notice { display:none; margin-top:16px; max-width:360px; line-height:1.5; color:#e2e8f0; }
-    .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); }
-    .header-actions { display:flex; align-items:center; gap:8px; }
+    .top-header { position:sticky; top:0; z-index:40; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px; background:rgba(16,24,39,0.95); border-bottom:1px solid var(--border); backdrop-filter:blur(8px); flex-wrap:wrap; }
+    .header-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .menu-btn, .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:9px 12px; font-weight:600; cursor:pointer; white-space:nowrap; }
     .btn.active-tab { border-color:var(--accent); color:var(--accent); }
     .btn:disabled { opacity:0.6; cursor:not-allowed; }
@@ -530,8 +555,9 @@ const HTML_PAGE = `<!DOCTYPE html>
       <h1>Mafia's Online</h1>
       <p id="splash-status">Loading syndicate briefing...</p>
     </div>
-    <div style="margin-top:14px;display:flex;gap:10px;align-items:center;">
+    <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;">
       <button id="enter-app-btn" class="btn btn-gold" style="display:none;">Enter Syndicate</button>
+      <a id="splash-channel-link" class="btn" href="https://t.me/mafias_online_channel" target="_blank" rel="noopener noreferrer">Channel Link</a>
     </div>
     <p id="browser-telegram-notice"></p>
   </div>
@@ -549,6 +575,8 @@ const HTML_PAGE = `<!DOCTYPE html>
       <div class="header-actions">
         <button id="open-drawer-btn" class="menu-btn">☰ Members</button>
         <button id="header-leaderboard-btn" class="btn">🏆 Leaderboard</button>
+        <a id="header-channel-link" class="btn" href="https://t.me/mafias_online_channel" target="_blank" rel="noopener noreferrer">📣 Channel</a>
+        <button id="export-txt-btn" class="btn">⬇ Export TXT</button>
       </div>
       <div class="prize-pool">
         <span>Top Mafia Prize Pool</span>
@@ -580,6 +608,7 @@ const HTML_PAGE = `<!DOCTYPE html>
         <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;">
           <button id="back-to-survey-btn" class="btn">Back to Survey</button>
           <button id="refresh-leaderboard-btn" class="btn btn-gold">Refresh Live Leaderboard</button>
+          <button id="leaderboard-export-btn" class="btn">⬇ Export TXT</button>
         </div>
       </section>
     </main>
@@ -638,10 +667,44 @@ const MAFIA_SURVEY = [
 const state = {
   index:0, points:0, triesLeft:3, maxTries:3, nextAdAt:0, answers:[],
   year:new Date().getFullYear(), members:[], user:null, adsgramDebug:false,
+  channelUrl:"https://t.me/mafias_online_channel",
   prizePool:"$2,500", activeView:"survey",
   stageStatus:{ memberCount:0, betaThreshold:5, prizePoolThreshold:15, betaActive:false, prizePoolActive:false, stage:"pre-beta", notice:"Loading syndicate status..." }
 };
 let adsgramController = null;
+function enforceButtonsAndLinksOnly() {
+  const allowSelector = "button, a, input[type='checkbox'], label.option-item";
+  const blockCopy = (e) => {
+    if (e.target && e.target.closest && e.target.closest(allowSelector)) return;
+    e.preventDefault();
+  };
+  document.addEventListener("copy", blockCopy);
+  document.addEventListener("cut", blockCopy);
+  document.addEventListener("contextmenu", blockCopy);
+  document.addEventListener("selectstart", blockCopy);
+}
+function exportTxtToDownloads() {
+  const lines = [
+    "MAFIA'S ONLINE - SYNDICATE EXPORT",
+    \`Exported: \${new Date().toISOString()}\`,
+    \`User: \${(state.user && state.user.username) || "capo_guest"}\`,
+    \`Stage: \${state.stageStatus.stage} (\${state.members.length} members)\`,
+    \`Weekly Tries: \${state.triesLeft}/\${state.maxTries}\`,
+    \`Session Score: \${state.points} pts\`,
+    "",
+    "MEMBERS",
+    ...state.members.map((m, i) => \`\${i + 1}. @\${m.username} - \${m.points} pts (\${m.adsWatched} ads)\`)
+  ];
+  const blob = new Blob([lines.join("\\n")], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "mafias-online-export.txt";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 function isInsideTelegram() { const tg = window.Telegram && window.Telegram.WebApp; return Boolean(tg && ((tg.initData && tg.initData.length > 0) || (tg.initDataUnsafe && tg.initDataUnsafe.user))); }
 function getInitData() { return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || ""; }
 function cooldownStorageKey() {
@@ -713,6 +776,10 @@ function applyStageNotices() {
         ? \`Syndicate BETA (\${count}/15) — Prize Pool coming soon.\`
         : \`Syndicate onboarding (\${count}/5 Beta • \${count}/15 Prize Pool).\`;
   }
+  const headerChannel = document.getElementById("header-channel-link");
+  const splashChannel = document.getElementById("splash-channel-link");
+  if (headerChannel && state.channelUrl) headerChannel.href = state.channelUrl;
+  if (splashChannel && state.channelUrl) splashChannel.href = state.channelUrl;
 }
 function getAdsgramController(blockId, debug = false) {
   if (!blockId || !window.Adsgram || typeof window.Adsgram.init !== "function") return null;
@@ -740,6 +807,7 @@ async function loadMembersAndLeaderboard() {
     if (cfgRes.ok) {
       const cfg = await cfgRes.json();
       state.adsgramDebug = Boolean(cfg.adsgramDebug);
+      if (cfg.channelUrl) state.channelUrl = cfg.channelUrl;
       if (cfg.stageStatus) state.stageStatus = cfg.stageStatus;
     }
     if (mRes.ok) {
@@ -842,6 +910,7 @@ async function handleWatchAd() {
   }
 }
 async function bootApp() {
+  enforceButtonsAndLinksOnly();
   const splash = document.getElementById("splash-screen"), notice = document.getElementById("browser-telegram-notice"), appRoot = document.getElementById("app-root"), enterBtn = document.getElementById("enter-app-btn");
   const legacyBtn = document.getElementById("telegram-login-btn"); if (legacyBtn) legacyBtn.remove();
   if (!isInsideTelegram()) { if (notice) { notice.style.display = "block"; notice.textContent = "Mafia's Online only runs inside Telegram. Open this mini app in Telegram to enter."; } return; }
@@ -854,7 +923,7 @@ async function bootApp() {
   setActiveView("survey");
   appRoot.style.display = "block";
   if (enterBtn) {
-    enterBtn.style.display = "inline-block";
+    enterBtn.style.display = "inline-flex";
     enterBtn.onclick = () => { splash.classList.add("minimized"); enterBtn.style.display = "none"; };
   }
 }
@@ -868,6 +937,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("submit-answer-btn").addEventListener("click", handleSubmitAnswer);
   document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
   document.getElementById("refresh-leaderboard-btn").addEventListener("click", loadMembersAndLeaderboard);
+  document.getElementById("export-txt-btn").addEventListener("click", exportTxtToDownloads);
+  document.getElementById("leaderboard-export-btn").addEventListener("click", exportTxtToDownloads);
   bootApp();
 });
 `;
