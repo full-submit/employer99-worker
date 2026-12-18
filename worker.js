@@ -7,6 +7,8 @@ const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 const DEFAULT_SPLASH_IMAGE =
   "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg";
 
+const DEFAULT_CHANNEL_URL = "https://t.me/whisperchannels";
+
 const SEED_MEMBERS = [
   {
     username: "don_vance",
@@ -286,7 +288,7 @@ export default {
       return Response.json({
         adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
         adsgramDebug,
-        channelUrl: (env && env.CHANNEL_URL) || "https://t.me/mafias_online_channel",
+        channelUrl: (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL,
         maxWeeklyTries: maxTries,
         cooldownMs,
         stageStatus,
@@ -362,6 +364,7 @@ export default {
         `Generated: ${new Date().toISOString()}`,
         `Stage: ${stageStatus.stage} (${stageStatus.memberCount} members)`,
         `Notice: ${stageStatus.notice}`,
+        `Channel: ${(env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL}`,
         "",
         "LEADERBOARD",
         ...leaders.map((r, i) => `${i + 1}. @${r.username} - ${r.points} pts (${r.adsWatched} ads)`),
@@ -535,13 +538,16 @@ const HTML_PAGE = `<!DOCTYPE html>
     .member-drawer.open { transform:translateX(0); }
     .member-card { display:flex; align-items:center; gap:12px; padding:10px; margin-bottom:10px; border-radius:14px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
     .member-avatar { width:52px; height:52px; border-radius:14px; object-fit:cover; background:#24344d; flex-shrink:0; }
-    .container { max-width:680px; margin:0 auto; padding:18px 16px 48px; }
+    .container { max-width:680px; margin:0 auto; padding:18px 16px 32px; }
     .status-bar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-bottom:16px; padding:12px 14px; border-radius:12px; background:var(--panel); border:1px solid var(--border); font-size:14px; }
     .survey-card { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:20px; opacity:1; transform:translateY(0); transition:opacity 0.35s ease, transform 0.35s ease; }
     .survey-card.fade-out { opacity:0; transform:translateY(-10px); }
     .option-item { display:flex; align-items:flex-start; gap:12px; padding:12px; margin:10px 0; border-radius:12px; background:var(--card); border:1px solid var(--border); cursor:pointer; }
     .option-item input[type="checkbox"] { width:18px; height:18px; margin-top:2px; accent-color:var(--accent); }
     .leader-row { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; margin-bottom:8px; border-radius:12px; background:var(--card); border:1px solid var(--border); }
+    .footer-channel { max-width:680px; margin:0 auto 36px; padding:0 16px; }
+    .footer-channel-card { display:flex; align-items:center; gap:14px; padding:12px 14px; border-radius:14px; background:var(--panel); border:1px solid var(--border); text-decoration:none; color:var(--text); }
+    .footer-channel-img { width:56px; height:56px; border-radius:12px; object-fit:cover; flex-shrink:0; background:#24344d; }
     .modal { position:fixed; inset:0; z-index:90; display:none; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.72); }
     .modal.open { display:flex; }
     .modal-box { width:100%; max-width:520px; max-height:82vh; overflow-y:auto; background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:18px; }
@@ -557,7 +563,6 @@ const HTML_PAGE = `<!DOCTYPE html>
     </div>
     <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;">
       <button id="enter-app-btn" class="btn btn-gold" style="display:none;">Enter Syndicate</button>
-      <a id="splash-channel-link" class="btn" href="https://t.me/mafias_online_channel" target="_blank" rel="noopener noreferrer">Channel Link</a>
     </div>
     <p id="browser-telegram-notice"></p>
   </div>
@@ -575,7 +580,6 @@ const HTML_PAGE = `<!DOCTYPE html>
       <div class="header-actions">
         <button id="open-drawer-btn" class="menu-btn">☰ Members</button>
         <button id="header-leaderboard-btn" class="btn">🏆 Leaderboard</button>
-        <a id="header-channel-link" class="btn" href="https://t.me/mafias_online_channel" target="_blank" rel="noopener noreferrer">📣 Channel</a>
         <button id="export-txt-btn" class="btn">⬇ Export TXT</button>
       </div>
       <div class="prize-pool">
@@ -612,6 +616,15 @@ const HTML_PAGE = `<!DOCTYPE html>
         </div>
       </section>
     </main>
+    <footer class="footer-channel">
+      <a id="footer-channel-link" class="footer-channel-card" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
+        <img id="footer-channel-img" class="footer-channel-img" src="/api/splash-image" alt="Whisper Channels" />
+        <div>
+          <div style="font-weight:700;color:var(--accent);">Whisper Channels</div>
+          <div style="font-size:12px;color:var(--muted);">Open official Telegram channel</div>
+        </div>
+      </a>
+    </footer>
   </div>
   <div id="calendar-modal" class="modal">
     <div class="modal-box">
@@ -667,7 +680,7 @@ const MAFIA_SURVEY = [
 const state = {
   index:0, points:0, triesLeft:3, maxTries:3, nextAdAt:0, answers:[],
   year:new Date().getFullYear(), members:[], user:null, adsgramDebug:false,
-  channelUrl:"https://t.me/mafias_online_channel",
+  channelUrl:"https://t.me/whisperchannels",
   prizePool:"$2,500", activeView:"survey",
   stageStatus:{ memberCount:0, betaThreshold:5, prizePoolThreshold:15, betaActive:false, prizePoolActive:false, stage:"pre-beta", notice:"Loading syndicate status..." }
 };
@@ -691,6 +704,7 @@ function exportTxtToDownloads() {
     \`Stage: \${state.stageStatus.stage} (\${state.members.length} members)\`,
     \`Weekly Tries: \${state.triesLeft}/\${state.maxTries}\`,
     \`Session Score: \${state.points} pts\`,
+    \`Channel: \${state.channelUrl}\`,
     "",
     "MEMBERS",
     ...state.members.map((m, i) => \`\${i + 1}. @\${m.username} - \${m.points} pts (\${m.adsWatched} ads)\`)
@@ -776,10 +790,8 @@ function applyStageNotices() {
         ? \`Syndicate BETA (\${count}/15) — Prize Pool coming soon.\`
         : \`Syndicate onboarding (\${count}/5 Beta • \${count}/15 Prize Pool).\`;
   }
-  const headerChannel = document.getElementById("header-channel-link");
-  const splashChannel = document.getElementById("splash-channel-link");
-  if (headerChannel && state.channelUrl) headerChannel.href = state.channelUrl;
-  if (splashChannel && state.channelUrl) splashChannel.href = state.channelUrl;
+  const footerChannel = document.getElementById("footer-channel-link");
+  if (footerChannel && state.channelUrl) footerChannel.href = state.channelUrl;
 }
 function getAdsgramController(blockId, debug = false) {
   if (!blockId || !window.Adsgram || typeof window.Adsgram.init !== "function") return null;
