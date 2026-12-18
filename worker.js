@@ -80,14 +80,14 @@ export default {
       });
     }
 
-    if (url.pathname === "/splash-bg.js") {
+    if (url.pathname === "/SplashBackgroundFile.js") {
       return new Response(SPLASH_BG_JS, {
         headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache" }
       });
     }
 
-    if (url.pathname === "/mafia-app.js") {
-      return new Response(MAFIA_APP_JS, {
+    if (url.pathname === "/index.js") {
+      return new Response(INDEX_JS, {
         headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache" }
       });
     }
@@ -380,14 +380,14 @@ const HTML_PAGE = `<!DOCTYPE html>
   </div>
 
   <script type="module">
-    import { applySplashBackground } from "./splash-bg.js";
+    import { applySplashBackground } from "./SplashBackgroundFile.js";
     applySplashBackground("splash-screen");
   </script>
-  <script src="/mafia-app.js"></script>
+  <script src="/index.js"></script>
 </body>
 </html>`;
 
-const MAFIA_APP_JS = `const MONTHS = [
+const INDEX_JS = `const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
 ];
