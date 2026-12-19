@@ -1,6 +1,7 @@
 const RANK_POINTS = [40, 25, 15, 5];
 const WEEKLY_TRIES_MAX = 3;
-const AD_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+const MAX_DAILY_ADS = 24;
+const AD_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour (set to 0 in env via AD_COOLDOWN_MINUTES=0 for back-to-back)
 const BETA_MEMBER_THRESHOLD = 5;
 const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 
@@ -14,6 +15,8 @@ const SEED_MEMBERS = [
     username: "don_vance",
     photoUrl: "https://t.me/i/userpic/320/don_vance.jpg",
     adsWatched: 12,
+    dailyAdsWatched: 0,
+    dailyAdDate: "",
     weeklyTries: WEEKLY_TRIES_MAX,
     lastAdAt: 0,
     weekKey: "",
@@ -39,6 +42,10 @@ function currentMonthKey(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function currentDayKey(now = new Date()) {
+  return now.toISOString().slice(0, 10);
+}
+
 function normalizePath(pathname) {
   if (!pathname || pathname === "/") return "/";
   return pathname.replace(/\/+$/, "") || "/";
@@ -61,6 +68,11 @@ function parseUsername(initDataHeader) {
 function getMaxTries(env) {
   const n = Number(env && env.WEEKLY_TRIES_MAX);
   return Number.isInteger(n) && n > 0 ? n : WEEKLY_TRIES_MAX;
+}
+
+function getMaxDailyAds(env) {
+  const n = Number(env && env.MAX_DAILY_ADS);
+  return Number.isInteger(n) && n > 0 ? n : MAX_DAILY_ADS;
 }
 
 function getCooldownMs(env) {
@@ -165,12 +177,15 @@ function normalizeMember(map, username, maxTries) {
   const now = new Date();
   const wk = currentWeekKey(now);
   const yr = now.getFullYear();
+  const today = currentDayKey(now);
 
   if (!map.has(username)) {
     map.set(username, {
       username,
       photoUrl: `https://t.me/i/userpic/320/${encodeURIComponent(username)}.jpg`,
       adsWatched: 0,
+      dailyAdsWatched: 0,
+      dailyAdDate: today,
       weeklyTries: maxTries,
       lastAdAt: 0,
       weekKey: wk,
@@ -184,6 +199,13 @@ function normalizeMember(map, username, maxTries) {
   m.calendar = m.calendar || {};
   if (typeof m.lastAdAt !== "number") {
     m.lastAdAt = 0;
+  }
+  if (m.dailyAdDate !== today) {
+    m.dailyAdDate = today;
+    m.dailyAdsWatched = 0;
+  }
+  if (typeof m.dailyAdsWatched !== "number") {
+    m.dailyAdsWatched = 0;
   }
   if (m.weekKey !== wk) {
     m.weekKey = wk;
@@ -250,6 +272,7 @@ export default {
     const url = new URL(request.url);
     const path = normalizePath(url.pathname);
     const maxTries = getMaxTries(env);
+    const maxDailyAds = getMaxDailyAds(env);
     const cooldownMs = getCooldownMs(env);
     const adsgramDebug = isDebugEnabled(env);
 
@@ -290,6 +313,7 @@ export default {
         adsgramDebug,
         channelUrl: (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL,
         maxWeeklyTries: maxTries,
+        maxDailyAds,
         cooldownMs,
         stageStatus,
         dbBinding: env && env.DB ? "DB" : null,
@@ -338,6 +362,7 @@ export default {
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       return Response.json({
         maxWeeklyTries: maxTries,
+        maxDailyAds,
         cooldownMs,
         stageStatus,
         members: Array.from(membersMap.values())
@@ -350,6 +375,7 @@ export default {
       return Response.json({
         prizePool: stageStatus.prizePoolActive ? ((env && env.PRIZE_POOL) || "$2,500") : "Coming Soon",
         maxWeeklyTries: maxTries,
+        maxDailyAds,
         stageStatus,
         leaders: buildLeaders(membersMap)
       });
@@ -364,6 +390,7 @@ export default {
         `Generated: ${new Date().toISOString()}`,
         `Stage: ${stageStatus.stage} (${stageStatus.memberCount} members)`,
         `Notice: ${stageStatus.notice}`,
+        `Max Daily Ads: ${maxDailyAds}`,
         `Channel: ${(env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL}`,
         "",
         "LEADERBOARD",
@@ -389,10 +416,13 @@ export default {
       const member = normalizeMember(membersMap, username, maxTries);
       const nowMs = Date.now();
 
-      if (member.weeklyTries < maxTries) {
+      if (member.dailyAdsWatched < maxDailyAds) {
         member.lastAdAt = nowMs;
-        member.weeklyTries += 1;
+        member.dailyAdsWatched += 1;
         member.adsWatched += 1;
+        if (member.weeklyTries < maxTries) {
+          member.weeklyTries += 1;
+        }
         const mk = currentMonthKey();
         member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
         member.calendar[mk].ads += 1;
@@ -402,6 +432,8 @@ export default {
       return Response.json({
         ok: true,
         userid: telegramId,
+        dailyAdsWatched: member.dailyAdsWatched,
+        maxDailyAds,
         triesLeft: member.weeklyTries,
         maxWeeklyTries: maxTries,
         nextAdAt: member.lastAdAt + cooldownMs
@@ -413,11 +445,13 @@ export default {
       const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
       const member = normalizeMember(membersMap, username, maxTries);
 
-      if (member.weeklyTries >= maxTries) {
+      if (member.dailyAdsWatched >= maxDailyAds) {
         return Response.json(
           {
             ok: false,
-            error: `Weekly try limit reached (${maxTries}/${maxTries})`,
+            error: `Daily ad cap reached (${maxDailyAds}/${maxDailyAds})`,
+            dailyAdsWatched: member.dailyAdsWatched,
+            maxDailyAds,
             triesLeft: member.weeklyTries,
             maxWeeklyTries: maxTries
           },
@@ -427,7 +461,7 @@ export default {
 
       const nowMs = Date.now();
       const elapsedMs = member.lastAdAt ? nowMs - member.lastAdAt : cooldownMs;
-      if (elapsedMs < cooldownMs) {
+      if (cooldownMs > 0 && elapsedMs < cooldownMs) {
         const remainingMs = cooldownMs - elapsedMs;
         return Response.json(
           {
@@ -435,6 +469,8 @@ export default {
             error: "Ad cooldown active",
             cooldownRemainingMs: remainingMs,
             nextAdAt: member.lastAdAt + cooldownMs,
+            dailyAdsWatched: member.dailyAdsWatched,
+            maxDailyAds,
             triesLeft: member.weeklyTries,
             maxWeeklyTries: maxTries
           },
@@ -443,8 +479,11 @@ export default {
       }
 
       member.lastAdAt = nowMs;
-      member.weeklyTries += 1;
+      member.dailyAdsWatched += 1;
       member.adsWatched += 1;
+      if (member.weeklyTries < maxTries) {
+        member.weeklyTries += 1;
+      }
       const mk = currentMonthKey();
       member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
       member.calendar[mk].ads += 1;
@@ -452,6 +491,8 @@ export default {
       await saveAllMembers(env, membersMap);
       return Response.json({
         ok: true,
+        dailyAdsWatched: member.dailyAdsWatched,
+        maxDailyAds,
         triesLeft: member.weeklyTries,
         maxWeeklyTries: maxTries,
         adsWatched: member.adsWatched,
@@ -594,7 +635,7 @@ const HTML_PAGE = `<!DOCTYPE html>
       <div id="stage-notice-banner" class="stage-banner">Loading stage status...</div>
       <div class="action-bar-row">
         <div class="stat-pill">Tries: <span id="tries-left">3</span>/<span id="tries-max">3</span></div>
-        <button id="watch-ad-btn" class="btn btn-gold" type="button">Watch Ad (+1)</button>
+        <button id="watch-ad-btn" class="btn btn-gold" type="button">Watch Ad (0/24)</button>
         <a id="whisper-channel-link" class="channel-inline-link" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
           <img id="whisper-channel-img" class="channel-inline-thumb" src="/api/splash-image" alt="Whisper" />
           <span>Channel</span>
@@ -684,7 +725,7 @@ const MAFIA_SURVEY = [
   { q: "Final succession vote arrives with tied family houses", opts: ["Call unanimous council oath honoring legacy rules", "Split operational spheres evenly under one banner", "Appoint neutral elder as temporary acting boss", "Hold revote after cooling off period ends"] }
 ];
 const state = {
-  index:0, points:0, triesLeft:3, maxTries:3, nextAdAt:0, answers:[],
+  index:0, points:0, triesLeft:3, maxTries:3, dailyAdsWatched:0, maxDailyAds:24, nextAdAt:0, answers:[],
   year:new Date().getFullYear(), members:[], user:null, adsgramDebug:false,
   channelUrl:"https://t.me/whisperchannels",
   prizePool:"$2,500", activeView:"survey",
@@ -730,6 +771,7 @@ function exportTxtToDownloads() {
     \`User: \${(state.user && state.user.username) || "capo_guest"}\`,
     \`Stage: \${state.stageStatus.stage} (\${state.members.length} members)\`,
     \`Weekly Tries: \${state.triesLeft}/\${state.maxTries}\`,
+    \`Daily Ads: \${state.dailyAdsWatched}/\${state.maxDailyAds}\`,
     \`Session Score: \${state.points} pts\`,
     \`Channel: \${state.channelUrl}\`,
     "",
@@ -751,6 +793,17 @@ function getInitData() { return (window.Telegram && window.Telegram.WebApp && wi
 function cooldownStorageKey() {
   const uname = (state.user && state.user.username) || "guest";
   return \`mafia_ad_next_\${uname}\`;
+}
+function dailyAdStorageKey() {
+  const uname = (state.user && state.user.username) || "guest";
+  const today = new Date().toISOString().slice(0, 10);
+  return \`mafia_daily_ads_\${uname}_\${today}\`;
+}
+function getLocalDailyAds() {
+  return Number(localStorage.getItem(dailyAdStorageKey()) || 0);
+}
+function setLocalDailyAds(count) {
+  localStorage.setItem(dailyAdStorageKey(), String(count));
 }
 function formatCooldown(ms) {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
@@ -777,19 +830,22 @@ function syncAdButtonState() {
   if (!btn) return;
   const savedNext = Number(localStorage.getItem(cooldownStorageKey()) || 0);
   if (savedNext > state.nextAdAt) state.nextAdAt = savedNext;
-  const remainingMs = Math.max(0, state.nextAdAt - Date.now());
-  if (state.triesLeft >= state.maxTries) {
+  const localCount = getLocalDailyAds();
+  const watched = Math.max(state.dailyAdsWatched || 0, localCount);
+  state.dailyAdsWatched = watched;
+  if (watched >= state.maxDailyAds) {
     btn.disabled = true;
-    btn.textContent = \`Cap (\${state.triesLeft}/\${state.maxTries})\`;
+    btn.textContent = \`Cap (\${watched}/\${state.maxDailyAds})\`;
     return;
   }
+  const remainingMs = Math.max(0, state.nextAdAt - Date.now());
   if (remainingMs > 0) {
     btn.disabled = true;
     btn.textContent = formatCooldown(remainingMs);
     return;
   }
   btn.disabled = false;
-  btn.textContent = "Watch Ad (+1)";
+  btn.textContent = \`Watch Ad (\${watched}/\${state.maxDailyAds})\`;
 }
 function applyStageNotices() {
   const count = state.members.length || state.stageStatus.memberCount || 0;
@@ -844,6 +900,7 @@ async function loadMembersAndLeaderboard() {
     if (cfgRes.ok) {
       const cfg = await cfgRes.json();
       state.adsgramDebug = Boolean(cfg.adsgramDebug);
+      if (typeof cfg.maxDailyAds === "number") state.maxDailyAds = cfg.maxDailyAds;
       if (cfg.channelUrl) state.channelUrl = cfg.channelUrl;
       if (cfg.stageStatus) state.stageStatus = cfg.stageStatus;
     }
@@ -851,6 +908,7 @@ async function loadMembersAndLeaderboard() {
       const mData = await mRes.json();
       state.members = mData.members || [];
       if (mData.maxWeeklyTries) state.maxTries = mData.maxWeeklyTries;
+      if (typeof mData.maxDailyAds === "number") state.maxDailyAds = mData.maxDailyAds;
       if (mData.stageStatus) state.stageStatus = mData.stageStatus;
       renderMembersDrawer();
     }
@@ -858,6 +916,7 @@ async function loadMembersAndLeaderboard() {
       const lData = await lRes.json();
       if (lData.prizePool && lData.prizePool !== "Coming Soon") state.prizePool = lData.prizePool;
       if (lData.maxWeeklyTries) state.maxTries = lData.maxWeeklyTries;
+      if (typeof lData.maxDailyAds === "number") state.maxDailyAds = lData.maxDailyAds;
       if (lData.stageStatus) state.stageStatus = lData.stageStatus;
       renderLeaderboard(lData.leaders || []);
     }
@@ -928,12 +987,23 @@ async function handleWatchAd() {
     await controller.show();
     const res = await fetch("/api/ad/claim", { method: "POST", headers: { "X-Telegram-Init-Data": getInitData() } });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 429 && typeof data.nextAdAt === "number") {
-      state.nextAdAt = data.nextAdAt;
-      localStorage.setItem(cooldownStorageKey(), String(data.nextAdAt));
-    } else if (res.ok && typeof data.triesLeft === "number") {
-      state.triesLeft = data.triesLeft;
-      document.getElementById("tries-left").textContent = String(state.triesLeft);
+    if (res.status === 429) {
+      if (typeof data.dailyAdsWatched === "number") {
+        state.dailyAdsWatched = data.dailyAdsWatched;
+        setLocalDailyAds(data.dailyAdsWatched);
+      }
+      if (typeof data.nextAdAt === "number") {
+        state.nextAdAt = data.nextAdAt;
+        localStorage.setItem(cooldownStorageKey(), String(data.nextAdAt));
+      }
+    } else if (res.ok) {
+      const updated = typeof data.dailyAdsWatched === "number" ? data.dailyAdsWatched : getLocalDailyAds() + 1;
+      state.dailyAdsWatched = updated;
+      setLocalDailyAds(updated);
+      if (typeof data.triesLeft === "number") {
+        state.triesLeft = data.triesLeft;
+        document.getElementById("tries-left").textContent = String(state.triesLeft);
+      }
       if (typeof data.nextAdAt === "number") {
         state.nextAdAt = data.nextAdAt;
         localStorage.setItem(cooldownStorageKey(), String(data.nextAdAt));
