@@ -15,11 +15,19 @@ const DEFAULT_QUESTION_IMAGE =
 
 const DEFAULT_CHANNEL_URL = "https://t.me/whisperchannels";
 
+const PRIZE_BLUEPRINTS = [
+  { id: "bp-01", title: "Mafia Strategy Blueprint (PDF)", url: "#blueprint-strategy-pdf", type: "PDF" },
+  { id: "bp-02", title: "Clan Operations Playbook (PDF)", url: "#blueprint-clan-pdf", type: "PDF" },
+  { id: "bp-03", title: "Weekly Prize Pool Rules & Docs", url: "#blueprint-rules-doc", type: "DOC" }
+];
+
 const SCENARIO_CATALOG = [
   {
     id: "scn-01",
+    month: "January",
+    icon: "❄️",
     scenario: "Midnight Docks",
-    question: "Rival crews test our docks every single midnight. What is your call?",
+    question: "Rival crews test our frozen docks every midnight. What is your call?",
     options: [
       "Deploy silent snipers across every pier before dawn",
       "Negotiate a temporary truce with dock union bosses",
@@ -30,6 +38,8 @@ const SCENARIO_CATALOG = [
   },
   {
     id: "scn-02",
+    month: "February",
+    icon: "📒",
     scenario: "Ledger Audit",
     question: "A trusted captain hides cash inside ledger books. How do you respond?",
     options: [
@@ -42,6 +52,8 @@ const SCENARIO_CATALOG = [
   },
   {
     id: "scn-03",
+    month: "March",
+    icon: "📡",
     scenario: "Wiretap Alert",
     question: "Federal agents wiretap our downtown social club phone. First move?",
     options: [
@@ -54,13 +66,127 @@ const SCENARIO_CATALOG = [
   },
   {
     id: "scn-04",
+    month: "April",
+    icon: "🚛",
     scenario: "Border Convoy",
-    question: "Smuggled weapons sit delayed at the northern border. Your order?",
+    question: "Smuggled crates sit delayed at the northern border. Your order?",
     options: [
       "Bribe customs clerks to clear crates before sunset",
       "Reroute trucks through mountain logging trails tonight",
       "Send couriers ahead to pay off local police",
       "Leave the shipment parked until fog clears"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-05",
+    month: "May",
+    icon: "🎰",
+    scenario: "Casino Skim",
+    question: "A pit boss skims chips from the high-roller lounge. How do you handle it?",
+    options: [
+      "Swap the pit crew and trace every missing chip",
+      "Bring him into the back office for a firm settlement",
+      "Plant an undercover dealer to film the next shift",
+      "Dock his tips and watch him closely next month"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-06",
+    month: "June",
+    icon: "🛥️",
+    scenario: "Harbor Customs",
+    question: "A patrol boat blocks our summer yacht drop off the coast. Next step?",
+    options: [
+      "Trigger a decoy flare south and slip cargo north",
+      "Drop waterproof crates at the buoy for midnight pickup",
+      "Have the captain invite inspectors aboard for dinner",
+      "Turn back to port and reschedule for tomorrow"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-07",
+    month: "July",
+    icon: "🔥",
+    scenario: "Warehouse Heat",
+    question: "A rival crew threatens to torch our east-side depot. What do you do?",
+    options: [
+      "Double armed guards and strike their depot first",
+      "Move inventory out overnight to safe garages",
+      "Pay off the neighborhood watch for early alerts",
+      "Close the shutters and wait out the threat"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-08",
+    month: "August",
+    icon: "🏛️",
+    scenario: "City Hall Vote",
+    question: "A councilman stalls our waterfront permit before the vote. Your move?",
+    options: [
+      "Leverage his old campaign debts to flip the vote",
+      "Donate to his rival to force a fast compromise",
+      "Send a sharp lawyer with revised zoning papers",
+      "Delay construction until the next election cycle"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-09",
+    month: "September",
+    icon: "🎓",
+    scenario: "Campus Recruits",
+    question: "Sharp college recruits want into the syndicate. How do you vet them?",
+    options: [
+      "Run a loyalty sting before trusting them with routes",
+      "Pair each rookie with a veteran capo for 30 days",
+      "Start them on harmless courier runs for cash",
+      "Turn them away until they prove themselves outside"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-10",
+    month: "October",
+    icon: "🎭",
+    scenario: "Masquerade Leak",
+    question: "Someone leaked the guest list for the autumn gala. Your response?",
+    options: [
+      "Feed each suspect a fake time to trap the mole",
+      "Switch venues last minute with coded invites",
+      "Hire extra bouncers to check every ID twice",
+      "Cancel the gala and send apologies out"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-11",
+    month: "November",
+    icon: "🌧️",
+    scenario: "Courtroom Witness",
+    question: "A key witness agrees to testify against a captain. What is the play?",
+    options: [
+      "Retain the best defense team to shred his timeline",
+      "Buy out his debt so he relocates out of state",
+      "Dig up his past records to weaken credibility",
+      "Prepare the captain for a short plea deal"
+    ],
+    image: "/api/question-image"
+  },
+  {
+    id: "scn-12",
+    month: "December",
+    icon: "🎄",
+    scenario: "Year-End Summit",
+    question: "All five families meet for the winter truce and split. Your stance?",
+    options: [
+      "Claim top territory backed by our highest score",
+      "Propose a balanced split to keep profits flowing",
+      "Form a quiet side pact with two smaller clans",
+      "Hold our current turf and avoid new risks"
     ],
     image: "/api/question-image"
   }
@@ -102,8 +228,10 @@ const MEMORY_POSTS = [
     id: "post-seed-01",
     author: "don_vance",
     scenarioId: "scn-01",
+    month: "January",
+    icon: "❄️",
     scenario: "Midnight Docks",
-    text: "Rival crews test our docks every single midnight. What is your call?",
+    text: "Rival crews test our frozen docks every midnight. What is your call?",
     createdAt: Date.now(),
     replies: []
   }
@@ -171,17 +299,16 @@ function isDebugEnabled(env) {
 function computeStageStatus(memberCount, adsgramDebug) {
   const isDebug = Boolean(adsgramDebug);
   const betaActive = isDebug || memberCount >= BETA_MEMBER_THRESHOLD;
-  const prizePoolActive = isDebug || memberCount >= PRIZE_POOL_MEMBER_THRESHOLD;
-  const stage = prizePoolActive ? "live" : betaActive ? "beta" : "pre-beta";
-
+  const prizePoolActive = memberCount >= PRIZE_POOL_MEMBER_THRESHOLD;
+  const stage = prizePoolActive ? "prize-pool-live" : "beta-onboarding";
   return {
     memberCount,
     betaThreshold: BETA_MEMBER_THRESHOLD,
     prizePoolThreshold: PRIZE_POOL_MEMBER_THRESHOLD,
     betaActive,
     prizePoolActive,
-    stage,
-    demoPaydayMode: true
+    prizePoolCapped: prizePoolActive,
+    stage
   };
 }
 
@@ -254,7 +381,7 @@ async function loadAllPosts(env) {
 async function saveAllPosts(env, posts) {
   const kv = getKvBinding(env);
   if (kv) {
-    await kv.put("user_posts_v1", JSON.stringify(posts.slice(-200)));
+    await kv.put("user_posts_v1", JSON.stringify(posts.slice(-300)));
   }
 }
 
@@ -317,7 +444,7 @@ function getPostQuota(member) {
 function buildLeaders(map) {
   return Array.from(map.values())
     .sort((a, b) => b.points - a.points)
-    .slice(0, 20)
+    .slice(0, 25)
     .map((m) => ({
       username: m.username,
       points: m.points,
@@ -397,7 +524,7 @@ export default {
         maxDailyPosts: MAX_DAILY_POSTS,
         cooldownMs,
         stageStatus,
-        demoPaydayMode: true
+        blueprints: PRIZE_BLUEPRINTS
       });
     }
 
@@ -420,6 +547,7 @@ export default {
       const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
       const member = normalizeMember(membersMap, username, maxTries);
       const posts = await loadAllPosts(env);
+      const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       return Response.json({
         username,
         dailyAdsWatched: member.dailyAdsWatched,
@@ -428,7 +556,10 @@ export default {
         points: member.points,
         posts,
         scenarios: SCENARIO_CATALOG,
-        repliesByScenario: REPLIES_BY_SCENARIO
+        repliesByScenario: REPLIES_BY_SCENARIO,
+        leaders: buildLeaders(membersMap),
+        stageStatus,
+        blueprints: PRIZE_BLUEPRINTS
       });
     }
 
@@ -453,6 +584,8 @@ export default {
         id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         author: username,
         scenarioId: scenario.id,
+        month: scenario.month,
+        icon: scenario.icon,
         scenario: scenario.scenario,
         text: scenario.question,
         createdAt: Date.now(),
@@ -462,7 +595,13 @@ export default {
       member.dailyPostsCreated += 1;
       await saveAllMembers(env, membersMap);
       await saveAllPosts(env, posts);
-      return Response.json({ ok: true, post, quota: getPostQuota(member), posts });
+      return Response.json({
+        ok: true,
+        post,
+        quota: getPostQuota(member),
+        posts,
+        leaders: buildLeaders(membersMap)
+      });
     }
 
     if (path === "/api/questions/reply" && request.method === "POST") {
@@ -496,10 +635,16 @@ export default {
       authorMember.peerRepliesReceived += 1;
       authorMember.points += chosen.points;
       const responderMember = normalizeMember(membersMap, responder, maxTries);
-      responderMember.points += 10;
+      responderMember.points += chosen.points;
       await saveAllMembers(env, membersMap);
       await saveAllPosts(env, posts);
-      return Response.json({ ok: true, post, posts });
+      return Response.json({
+        ok: true,
+        post,
+        posts,
+        pointsEarned: chosen.points,
+        leaders: buildLeaders(membersMap)
+      });
     }
 
     if (path === "/api/ad/reward" && request.method === "GET") {
@@ -557,7 +702,8 @@ export default {
         dailyAdsWatched: member.dailyAdsWatched,
         maxDailyAds,
         quota: getPostQuota(member),
-        nextAdAt: member.lastAdAt + cooldownMs
+        nextAdAt: member.lastAdAt + cooldownMs,
+        leaders: buildLeaders(membersMap)
       });
     }
 
@@ -570,7 +716,12 @@ export default {
     if (path === "/api/leaderboard" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
-      return Response.json({ prizePool: "Demo Payday ($2,500 Demo)", demoPaydayMode: true, stageStatus, leaders: buildLeaders(membersMap) });
+      return Response.json({
+        statusLabel: stageStatus.prizePoolActive ? "Prize Pool Live" : "Beta Onboarding (Uncapped until 15 members)",
+        stageStatus,
+        blueprints: PRIZE_BLUEPRINTS,
+        leaders: buildLeaders(membersMap)
+      });
     }
 
     return new Response("Not found", { status: 404 });
@@ -594,24 +745,30 @@ const HTML_PAGE = `<!DOCTYPE html>
     .typewriter-text { margin:0; font-size:28px; font-weight:800; color:var(--accent); border-right:2px solid var(--accent); padding-right:5px; }
     #app-root { display:none; height:100dvh; flex-direction:column; overflow:hidden; }
     .top-header { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 10px; background:rgba(16,24,39,0.96); border-bottom:1px solid var(--border); }
-    .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 8px; font-size:11px; font-weight:600; cursor:pointer; }
+    .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 9px; font-size:11px; font-weight:600; cursor:pointer; text-decoration:none; }
     .btn:disabled { opacity:0.5; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
-    .container { flex:1; min-height:0; width:100%; max-width:680px; margin:0 auto; padding:6px 8px 8px; display:flex; flex-direction:column; gap:6px; overflow:hidden; }
-    .comic-profile-wrap { flex-shrink:0; width:136px; height:90px; margin:0 auto; border:2.5px solid #111827; border-radius:10px; background:#f5efe1; box-shadow:3px 3px 0 #111827; overflow:hidden; padding:2px; }
-    .comic-profile-img { width:100%; height:100%; object-fit:cover; object-position:center top; border-radius:7px; display:block; }
+    .dashboard { flex:1; min-height:0; width:100%; max-width:680px; margin:0 auto; padding:6px 8px 8px; display:flex; flex-direction:column; gap:6px; overflow:hidden; }
+    .comic-profile-wrap { flex-shrink:0; width:210px; height:185px; margin:0 auto; border:2.5px solid #111827; border-radius:12px; background:#f5efe1; box-shadow:3px 3px 0 #111827; overflow:hidden; padding:3px; display:flex; align-items:center; justify-content:center; }
+    .comic-profile-img { width:100%; height:100%; object-fit:contain; object-position:center; border-radius:8px; display:block; }
     .quota-bar { flex-shrink:0; display:flex; align-items:center; gap:6px; padding:6px 8px; border-radius:9px; background:var(--panel); border:1px solid var(--border); font-size:11px; }
     .quota-bar span { flex:1; text-align:center; }
-    .session-ask-panel { flex-shrink:0; display:flex; gap:6px; padding:7px 8px; border-radius:9px; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.45); }
-    .session-ask-panel select { flex:1; min-width:0; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:6px; font-size:11px; }
-    .feed-card { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:7px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:8px; }
-    .post-card { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:8px; font-size:12px; }
-    .post-meta { font-size:10px; color:var(--muted); margin-bottom:4px; }
-    .reply-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:6px; }
-    .reply-btn { text-align:left; background:#1e304d; color:var(--text); border:1px solid var(--border); border-radius:7px; padding:6px 7px; font-size:10px; cursor:pointer; }
+    .dash-grid { flex:1; min-height:0; display:grid; grid-template-columns:1.2fr 0.8fr; gap:6px; overflow:hidden; }
+    .board-panel { min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:8px; }
+    .panel-title { font-size:11px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; }
+    .post-card { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:7px; font-size:11px; }
+    .post-meta { font-size:10px; color:var(--muted); margin-bottom:3px; }
+    .reply-grid { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-top:6px; }
+    .reply-btn { text-align:left; background:#1e304d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 6px; font-size:10px; cursor:pointer; }
     .reply-btn:disabled { opacity:0.55; cursor:not-allowed; }
-    .leaderboard-box { flex:1; min-height:0; overflow-y:auto; display:none; flex-direction:column; gap:6px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:8px; }
-    .leader-row { display:flex; justify-content:space-between; padding:8px 10px; border-radius:8px; background:var(--card); border:1px solid var(--border); font-size:12px; }
+    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:6px 7px; border-radius:7px; background:var(--card); border:1px solid var(--border); font-size:10px; }
+    .bp-link { display:block; padding:5px 7px; border-radius:6px; background:#1b2940; color:#e2e8f0; border:1px solid var(--border); font-size:10px; text-decoration:none; }
+    .modal-backdrop { position:fixed; inset:0; z-index:900; background:rgba(3,7,18,0.78); display:none; align-items:center; justify-content:center; padding:14px; }
+    .modal-backdrop.open { display:flex; }
+    .ask-modal { width:100%; max-width:440px; max-height:78dvh; display:flex; flex-direction:column; gap:8px; background:var(--panel); border:2px solid var(--accent); border-radius:14px; padding:12px; box-shadow:0 18px 40px rgba(0,0,0,0.6); }
+    .scenario-list { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; }
+    .scenario-item { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:8px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); }
+    .scenario-item:hover { border-color:var(--accent); }
   </style>
 </head>
 <body>
@@ -621,28 +778,41 @@ const HTML_PAGE = `<!DOCTYPE html>
   </div>
   <div id="app-root">
     <header class="top-header">
-      <div style="display:flex;gap:5px;">
-        <button id="toggle-board-btn" class="btn">🏆 Demo Payday</button>
+      <div style="display:flex;gap:5px;align-items:center;">
         <a id="channel-link" class="btn" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">Channel</a>
+        <span id="stage-badge" style="font-size:10px;color:var(--accent);font-weight:700;">Beta Onboarding</span>
       </div>
-      <strong style="font-size:11px;color:var(--accent);">$2,500 Demo</strong>
+      <strong id="member-progress" style="font-size:10px;color:var(--muted);">1/15 to Pool</strong>
     </header>
-    <main class="container">
+    <main class="dashboard">
       <div class="comic-profile-wrap">
-        <img class="comic-profile-img" src="/api/question-image" alt="Mafia Profile Card" draggable="false" />
+        <img class="comic-profile-img" src="/api/question-image" alt="Mafia Comic Card" draggable="false" />
       </div>
       <div class="quota-bar">
         <span id="ads-stat">Ads: 0/24</span>
         <span id="posts-stat">Posts: 0/4</span>
+        <button id="open-ask-btn" class="btn" type="button">Ask</button>
         <button id="watch-ad-btn" class="btn btn-gold" type="button">Watch Ad</button>
       </div>
-      <div id="session-ask-panel" class="session-ask-panel" hidden>
-        <select id="scenario-select"></select>
-        <button id="post-question-btn" class="btn btn-gold" type="button">Ask (1)</button>
+      <div class="dash-grid">
+        <section class="board-panel">
+          <div class="panel-title"><span>Clan Board (Ask &amp; Reply)</span><span style="color:var(--muted);font-weight:500;">12 Scenarios</span></div>
+          <div id="feed-view" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </section>
+        <section class="board-panel">
+          <div class="panel-title"><span>🏆 Leaderboard</span><span style="color:var(--muted);font-weight:500;">Best = +Pts</span></div>
+          <div id="leaders-view" style="display:flex;flex-direction:column;gap:5px;"></div>
+          <div class="panel-title" style="margin-top:6px;"><span>Prize Pool Blueprints</span></div>
+          <div id="blueprints-view" style="display:flex;flex-direction:column;gap:4px;"></div>
+        </section>
       </div>
-      <section id="feed-view" class="feed-card"></section>
-      <section id="board-view" class="leaderboard-box"></section>
     </main>
+  </div>
+  <div id="ask-modal-backdrop" class="modal-backdrop">
+    <div class="ask-modal">
+      <div class="panel-title"><span>Pick a Monthly Scenario (1 Post)</span><button id="close-ask-btn" class="btn" type="button">Close</button></div>
+      <div id="scenario-list" class="scenario-list"></div>
+    </div>
   </div>
   <script type="module">
     import { applySplashBackground } from "./SplashBackgroundFile.js";
@@ -661,8 +831,10 @@ const state = {
   scenarios: [],
   repliesByScenario: {},
   posts: [],
-  nextAdAt: 0,
-  showingBoard: false
+  leaders: [],
+  blueprints: [],
+  stageStatus: { memberCount: 1, prizePoolThreshold: 15, prizePoolActive: false },
+  nextAdAt: 0
 };
 let adsgramController = null;
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
@@ -682,24 +854,47 @@ function isInsideTelegram() {
 function getInitData() {
   return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || "";
 }
-function syncQuotaUI() {
+function syncUI() {
   document.getElementById("ads-stat").textContent = \`Ads: \${state.dailyAdsWatched}/\${state.maxDailyAds}\`;
-  document.getElementById("posts-stat").textContent = \`Posts: \${state.quota.postsUsed}/\${state.quota.maxDailyPosts} (Left: \${state.quota.postsRemaining})\`;
-  const panel = document.getElementById("session-ask-panel");
-  panel.hidden = state.quota.postsRemaining <= 0;
+  document.getElementById("posts-stat").textContent = \`Posts: \${state.quota.postsUsed}/\${state.quota.maxDailyPosts} (\${state.quota.postsRemaining} left)\`;
+  const st = state.stageStatus || {};
+  document.getElementById("stage-badge").textContent = st.prizePoolActive ? "Prize Pool Live" : "Beta Onboarding";
+  document.getElementById("member-progress").textContent = st.prizePoolActive
+    ? \`\${st.memberCount} Members • Live\`
+    : \`\${st.memberCount}/\${st.prizePoolThreshold} to Pool\`;
   const adBtn = document.getElementById("watch-ad-btn");
   const rem = Math.max(0, state.nextAdAt - Date.now());
   adBtn.disabled = state.dailyAdsWatched >= state.maxDailyAds || rem > 0;
-  adBtn.textContent = rem > 0 ? \`Wait \${Math.ceil(rem / 1000)}s\` : "Watch Ad";
+  adBtn.textContent = rem > 0 ? \`\${Math.ceil(rem / 1000)}s\` : "Watch Ad";
 }
-function renderScenarioSelect() {
-  const sel = document.getElementById("scenario-select");
-  sel.innerHTML = state.scenarios.map((s) => \`<option value="\${s.id}">\${s.scenario}: \${s.question}</option>\`).join("");
+function renderLeaders() {
+  const el = document.getElementById("leaders-view");
+  el.innerHTML = (state.leaders || []).map((r, i) =>
+    \`<div class="leader-row"><span>#\${i + 1} @\${r.username}</span><strong>\${r.points} pts</strong></div>\`
+  ).join("");
+}
+function renderBlueprints() {
+  const el = document.getElementById("blueprints-view");
+  el.innerHTML = (state.blueprints || []).map((bp) =>
+    \`<a class="bp-link" href="\${bp.url}" target="_blank" rel="noopener noreferrer">📄 \${bp.title} (\${bp.type})</a>\`
+  ).join("");
+}
+function renderScenarioModalList() {
+  const list = document.getElementById("scenario-list");
+  list.innerHTML = state.scenarios.map((s) =>
+    \`<button class="scenario-item" data-sid="\${s.id}" type="button">
+      <div style="font-weight:700;color:var(--accent);margin-bottom:2px;">\${s.icon} \${s.month} — \${s.scenario}</div>
+      <div>\${s.question}</div>
+    </button>\`
+  ).join("");
+  list.querySelectorAll(".scenario-item").forEach((btn) => {
+    btn.addEventListener("click", () => handleCreatePost(btn.dataset.sid));
+  });
 }
 function renderFeed() {
   const feed = document.getElementById("feed-view");
   if (!state.posts.length) {
-    feed.innerHTML = '<div class="post-card">No mafia questions posted yet. Watch 6 ads to unlock 1 post.</div>';
+    feed.innerHTML = '<div class="post-card">No mafia questions yet. Watch 6 ads to unlock 1 post.</div>';
     return;
   }
   feed.innerHTML = state.posts.map((post) => {
@@ -707,9 +902,15 @@ function renderFeed() {
     const opts = state.repliesByScenario[post.scenarioId] || [];
     const alreadyReplied = (post.replies || []).some((r) => r.from === state.username);
     const replyHtml = isAuthor
-      ? \`<div class="post-meta">Read-only your post • Replies received: \${(post.replies || []).length}</div>\`
-      : \`<div class="reply-grid">\${opts.map((o) => \`<button class="reply-btn" data-pid="\${post.id}" data-rid="\${o.id}" \${alreadyReplied ? "disabled" : ""}>\${o.label}: \${o.text}</button>\`).join("")}</div>\`;
-    return \`<div class="post-card"><div class="post-meta">@\${post.author} • \${post.scenario || post.scenarioId}</div><div>\${post.text}</div>\${replyHtml}</div>\`;
+      ? \`<div class="post-meta">Your post • Replies: \${(post.replies || []).length}</div>\`
+      : \`<div class="reply-grid">\${opts.map((o) =>
+          \`<button class="reply-btn" data-pid="\${post.id}" data-rid="\${o.id}" \${alreadyReplied ? "disabled" : ""}>\${o.label} (+\${o.points}): \${o.text}</button>\`
+        ).join("")}</div>\`;
+    return \`<div class="post-card">
+      <div class="post-meta">\${post.icon || "🎭"} \${post.month || ""} • @\${post.author} • \${post.scenario || post.scenarioId}</div>
+      <div>\${post.text}</div>
+      \${replyHtml}
+    </div>\`;
   }).join("");
   feed.querySelectorAll(".reply-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -721,16 +922,17 @@ function renderFeed() {
       if (res.ok) {
         const data = await res.json();
         state.posts = data.posts || state.posts;
+        state.leaders = data.leaders || state.leaders;
         renderFeed();
+        renderLeaders();
       }
     });
   });
 }
 async function loadSession() {
-  const [cfgRes, sesRes, lbRes] = await Promise.all([
+  const [cfgRes, sesRes] = await Promise.all([
     fetch("/api/config"),
-    fetch("/api/session", { headers: { "X-Telegram-Init-Data": getInitData() } }),
-    fetch("/api/leaderboard")
+    fetch("/api/session", { headers: { "X-Telegram-Init-Data": getInitData() } })
   ]);
   if (cfgRes.ok) {
     const cfg = await cfgRes.json();
@@ -745,16 +947,15 @@ async function loadSession() {
     state.scenarios = ses.scenarios || [];
     state.repliesByScenario = ses.repliesByScenario || {};
     state.posts = ses.posts || [];
-    renderScenarioSelect();
+    state.leaders = ses.leaders || [];
+    state.blueprints = ses.blueprints || [];
+    state.stageStatus = ses.stageStatus || state.stageStatus;
+    renderScenarioModalList();
     renderFeed();
+    renderLeaders();
+    renderBlueprints();
   }
-  if (lbRes.ok) {
-    const lb = await lbRes.json();
-    const board = document.getElementById("board-view");
-    board.innerHTML = '<div style="font-size:12px;color:var(--accent);">End-of-week Payday (Demo Mode)</div>' +
-      (lb.leaders || []).map((r, i) => \`<div class="leader-row"><span>#\${i + 1} @\${r.username} (\${r.peerRepliesReceived} replies)</span><strong>\${r.points} pts</strong></div>\`).join("");
-  }
-  syncQuotaUI();
+  syncUI();
 }
 async function handleWatchAd() {
   const btn = document.getElementById("watch-ad-btn");
@@ -771,13 +972,14 @@ async function handleWatchAd() {
     if (res.ok) {
       state.dailyAdsWatched = data.dailyAdsWatched ?? state.dailyAdsWatched;
       state.quota = data.quota || state.quota;
+      state.leaders = data.leaders || state.leaders;
       if (typeof data.nextAdAt === "number") state.nextAdAt = data.nextAdAt;
-      syncQuotaUI();
+      renderLeaders();
+      syncUI();
     }
-  } finally { syncQuotaUI(); }
+  } finally { syncUI(); }
 }
-async function handleCreatePost() {
-  const scenarioId = document.getElementById("scenario-select").value;
+async function handleCreatePost(scenarioId) {
   const res = await fetch("/api/questions/create", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() },
@@ -787,16 +989,19 @@ async function handleCreatePost() {
   if (!res.ok) { alert(data.error || "Watch 6 ads to unlock 1 post."); return; }
   state.quota = data.quota || state.quota;
   state.posts = data.posts || state.posts;
-  syncQuotaUI();
+  state.leaders = data.leaders || state.leaders;
+  document.getElementById("ask-modal-backdrop").classList.remove("open");
+  syncUI();
   renderFeed();
+  renderLeaders();
 }
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
-  document.getElementById("post-question-btn").addEventListener("click", handleCreatePost);
-  document.getElementById("toggle-board-btn").addEventListener("click", () => {
-    state.showingBoard = !state.showingBoard;
-    document.getElementById("feed-view").style.display = state.showingBoard ? "none" : "flex";
-    document.getElementById("board-view").style.display = state.showingBoard ? "flex" : "none";
+  document.getElementById("open-ask-btn").addEventListener("click", () => {
+    document.getElementById("ask-modal-backdrop").classList.add("open");
+  });
+  document.getElementById("close-ask-btn").addEventListener("click", () => {
+    document.getElementById("ask-modal-backdrop").classList.remove("open");
   });
   if (!isInsideTelegram()) {
     await runSplashTypewriter();
@@ -809,7 +1014,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   tg.ready();
   tg.expand();
   await Promise.all([loadSession(), runSplashTypewriter()]);
-  setInterval(syncQuotaUI, 1000);
+  setInterval(syncUI, 1000);
   document.getElementById("app-root").style.display = "flex";
   document.getElementById("splash-screen").classList.add("splash-hidden");
 });
