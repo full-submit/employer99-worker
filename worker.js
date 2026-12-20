@@ -3,7 +3,7 @@ const WEEKLY_TRIES_MAX = 3;
 const MAX_DAILY_ADS = 24;
 const ADS_PER_POST = 6;
 const MAX_DAILY_POSTS = 4;
-const AD_COOLDOWN_MS = 60 * 60 * 1000;
+const AD_COOLDOWN_MS = 5 * 60 * 1000; // Smart 5-min pacing so users can hit 6 ads (~30m) without 6h dead time
 const BETA_MEMBER_THRESHOLD = 5;
 const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 
@@ -15,10 +15,21 @@ const DEFAULT_QUESTION_IMAGE =
 
 const DEFAULT_CHANNEL_URL = "https://t.me/whisperchannels";
 
-const PRIZE_BLUEPRINTS = [
-  { id: "bp-01", title: "Mafia Strategy Blueprint (PDF)", url: "#blueprint-strategy-pdf", type: "PDF" },
-  { id: "bp-02", title: "Clan Operations Playbook (PDF)", url: "#blueprint-clan-pdf", type: "PDF" },
-  { id: "bp-03", title: "Weekly Prize Pool Rules & Docs", url: "#blueprint-rules-doc", type: "DOC" }
+const CHANNEL_PRIZE_FEED = [
+  {
+    id: "pz-01",
+    tag: "#prize reward + post",
+    title: "Weekly Top Capo Drop",
+    detail: "Top-ranked replies & active posts qualify for the weekly #prize reward post inside Whisper Channels.",
+    url: DEFAULT_CHANNEL_URL
+  },
+  {
+    id: "pz-02",
+    tag: "#prize reward + post",
+    title: "Clan Streak Bonus",
+    detail: "Watch ads on the 5-min smart timer to unlock posts & double reply momentum.",
+    url: DEFAULT_CHANNEL_URL
+  }
 ];
 
 const SCENARIO_CATALOG = [
@@ -212,6 +223,7 @@ const SEED_MEMBERS = [
     dailyAdsWatched: 0,
     dailyAdDate: "",
     dailyPostsCreated: 0,
+    replyCredits: 1,
     peerRepliesReceived: 2,
     weeklyTries: WEEKLY_TRIES_MAX,
     lastAdAt: 0,
@@ -399,6 +411,7 @@ function normalizeMember(map, username, maxTries) {
       dailyAdsWatched: 0,
       dailyAdDate: today,
       dailyPostsCreated: 0,
+      replyCredits: 0,
       peerRepliesReceived: 0,
       weeklyTries: maxTries,
       lastAdAt: 0,
@@ -416,9 +429,11 @@ function normalizeMember(map, username, maxTries) {
     m.dailyAdDate = today;
     m.dailyAdsWatched = 0;
     m.dailyPostsCreated = 0;
+    m.replyCredits = 0;
   }
   if (typeof m.dailyAdsWatched !== "number") m.dailyAdsWatched = 0;
   if (typeof m.dailyPostsCreated !== "number") m.dailyPostsCreated = 0;
+  if (typeof m.replyCredits !== "number") m.replyCredits = 0;
   if (typeof m.peerRepliesReceived !== "number") m.peerRepliesReceived = 0;
   if (m.weekKey !== wk) {
     m.weekKey = wk;
@@ -437,7 +452,8 @@ function getPostQuota(member) {
     maxDailyPosts: MAX_DAILY_POSTS,
     postsEarned: earned,
     postsUsed: used,
-    postsRemaining: Math.max(0, earned - used)
+    postsRemaining: Math.max(0, earned - used),
+    replyCredits: member.replyCredits || 0
   };
 }
 
@@ -514,17 +530,18 @@ export default {
     if (path === "/api/config" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
+      const channelUrl = (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL;
       return Response.json({
         adsgramBlockId: (env && env.ADSGRAM_BLOCK_ID) || "",
         adsgramDebug,
-        channelUrl: (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL,
+        channelUrl,
         maxWeeklyTries: maxTries,
         maxDailyAds,
         adsPerPost: ADS_PER_POST,
         maxDailyPosts: MAX_DAILY_POSTS,
         cooldownMs,
         stageStatus,
-        blueprints: PRIZE_BLUEPRINTS
+        channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl }))
       });
     }
 
@@ -548,18 +565,20 @@ export default {
       const member = normalizeMember(membersMap, username, maxTries);
       const posts = await loadAllPosts(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
+      const channelUrl = (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL;
       return Response.json({
         username,
         dailyAdsWatched: member.dailyAdsWatched,
         maxDailyAds,
         quota: getPostQuota(member),
         points: member.points,
+        nextAdAt: member.lastAdAt ? member.lastAdAt + cooldownMs : 0,
         posts,
         scenarios: SCENARIO_CATALOG,
         repliesByScenario: REPLIES_BY_SCENARIO,
         leaders: buildLeaders(membersMap),
         stageStatus,
-        blueprints: PRIZE_BLUEPRINTS
+        channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl }))
       });
     }
 
@@ -607,6 +626,7 @@ export default {
     if (path === "/api/questions/reply" && request.method === "POST") {
       const membersMap = await loadAllMembers(env);
       const responder = parseUsername(request.headers.get("X-Telegram-Init-Data"));
+      const responderMember = normalizeMember(membersMap, responder, maxTries);
       const body = await request.json().catch(() => ({}));
       const posts = await loadAllPosts(env);
       const post = posts.find((p) => p.id === body.postId);
@@ -616,14 +636,21 @@ export default {
       if (post.author === responder) {
         return Response.json({ ok: false, error: "Cannot reply to your own question" }, { status: 403 });
       }
+      if (post.replies.some((r) => r.from === responder)) {
+        return Response.json({ ok: false, error: "Already replied" }, { status: 409 });
+      }
+      if ((responderMember.replyCredits || 0) <= 0) {
+        return Response.json(
+          { ok: false, error: "Watch 1 ad to unlock reply points!" },
+          { status: 403 }
+        );
+      }
       const options = REPLIES_BY_SCENARIO[post.scenarioId] || [];
       const chosen = options.find((r) => r.id === body.replyId);
       if (!chosen) {
         return Response.json({ ok: false, error: "Invalid reply for scenario" }, { status: 400 });
       }
-      if (post.replies.some((r) => r.from === responder)) {
-        return Response.json({ ok: false, error: "Already replied" }, { status: 409 });
-      }
+      responderMember.replyCredits -= 1;
       post.replies.push({
         from: responder,
         replyId: chosen.id,
@@ -634,7 +661,6 @@ export default {
       const authorMember = normalizeMember(membersMap, post.author, maxTries);
       authorMember.peerRepliesReceived += 1;
       authorMember.points += chosen.points;
-      const responderMember = normalizeMember(membersMap, responder, maxTries);
       responderMember.points += chosen.points;
       await saveAllMembers(env, membersMap);
       await saveAllPosts(env, posts);
@@ -642,6 +668,7 @@ export default {
         ok: true,
         post,
         posts,
+        quota: getPostQuota(responderMember),
         pointsEarned: chosen.points,
         leaders: buildLeaders(membersMap)
       });
@@ -664,6 +691,7 @@ export default {
         member.lastAdAt = Date.now();
         member.dailyAdsWatched += 1;
         member.adsWatched += 1;
+        member.replyCredits += 1;
         const mk = currentMonthKey();
         member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
         member.calendar[mk].ads += 1;
@@ -693,6 +721,7 @@ export default {
       member.lastAdAt = nowMs;
       member.dailyAdsWatched += 1;
       member.adsWatched += 1;
+      member.replyCredits += 1;
       const mk = currentMonthKey();
       member.calendar[mk] = member.calendar[mk] || { pts: 0, ads: 0 };
       member.calendar[mk].ads += 1;
@@ -716,10 +745,11 @@ export default {
     if (path === "/api/leaderboard" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
+      const channelUrl = (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL;
       return Response.json({
         statusLabel: stageStatus.prizePoolActive ? "Prize Pool Live" : "Beta Onboarding (Uncapped until 15 members)",
         stageStatus,
-        blueprints: PRIZE_BLUEPRINTS,
+        channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl })),
         leaders: buildLeaders(membersMap)
       });
     }
@@ -742,44 +772,49 @@ const HTML_PAGE = `<!DOCTYPE html>
     html, body { margin:0; padding:0; width:100%; height:100dvh; overflow:hidden; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
     #splash-screen { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; background-color:#0b1936; transition:opacity 0.4s ease, visibility 0.4s ease; }
     #splash-screen.splash-hidden { opacity:0; visibility:hidden; pointer-events:none; }
-    .typewriter-text { margin:0; font-size:28px; font-weight:800; color:var(--accent); border-right:2px solid var(--accent); padding-right:5px; }
+    .typewriter-text { margin:0; font-size:26px; font-weight:800; color:var(--accent); border-right:2px solid var(--accent); padding-right:5px; min-height:34px; }
+    .splash-lang-tag { margin-top:6px; font-size:11px; color:#cbd5e1; letter-spacing:0.08em; text-transform:uppercase; }
+    .loading-track { width:220px; max-width:80vw; height:8px; margin-top:16px; border-radius:999px; background:rgba(255,255,255,0.18); border:1px solid rgba(212,175,55,0.4); overflow:hidden; }
+    .loading-fill { width:0%; height:100%; border-radius:999px; background:linear-gradient(90deg, #b88a1c, #f6d365, #d4af37); transition:width 0.15s linear; }
     #app-root { display:none; height:100dvh; flex-direction:column; overflow:hidden; }
     .top-header { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 10px; background:rgba(16,24,39,0.96); border-bottom:1px solid var(--border); }
-    .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 9px; font-size:11px; font-weight:600; cursor:pointer; text-decoration:none; }
+    .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:11px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:4px; }
     .btn:disabled { opacity:0.5; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
-    .dashboard { flex:1; min-height:0; width:100%; max-width:680px; margin:0 auto; padding:6px 8px 8px; display:flex; flex-direction:column; gap:6px; overflow:hidden; }
-    .comic-profile-wrap { flex-shrink:0; width:210px; height:185px; margin:0 auto; border:2.5px solid #111827; border-radius:12px; background:#f5efe1; box-shadow:3px 3px 0 #111827; overflow:hidden; padding:3px; display:flex; align-items:center; justify-content:center; }
-    .comic-profile-img { width:100%; height:100%; object-fit:contain; object-position:center; border-radius:8px; display:block; }
-    .quota-bar { flex-shrink:0; display:flex; align-items:center; gap:6px; padding:6px 8px; border-radius:9px; background:var(--panel); border:1px solid var(--border); font-size:11px; }
-    .quota-bar span { flex:1; text-align:center; }
-    .dash-grid { flex:1; min-height:0; display:grid; grid-template-columns:1.2fr 0.8fr; gap:6px; overflow:hidden; }
-    .board-panel { min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:8px; }
-    .panel-title { font-size:11px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; }
-    .post-card { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:7px; font-size:11px; }
+    .dashboard { flex:1; min-height:0; width:100%; max-width:520px; margin:0 auto; padding:10px 12px 12px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; overflow:hidden; }
+    .comic-profile-wrap { flex-shrink:0; width:240px; height:235px; margin:0 auto; border:2.5px solid #111827; border-radius:14px; background:#f5efe1; box-shadow:4px 4px 0 #111827; overflow:hidden; padding:4px; display:flex; align-items:center; justify-content:center; }
+    .comic-profile-img { width:100%; height:100%; object-fit:contain; object-position:center; border-radius:10px; display:block; }
+    .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:8px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:11px; text-align:center; }
+    .action-grid { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .action-grid .btn { padding:11px 10px; font-size:12px; border-radius:10px; }
+    .prize-banner { width:100%; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); border-radius:10px; padding:8px 10px; font-size:11px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .panel-title { font-size:12px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; }
+    .post-card { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:8px; font-size:11px; }
     .post-meta { font-size:10px; color:var(--muted); margin-bottom:3px; }
-    .reply-grid { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-top:6px; }
-    .reply-btn { text-align:left; background:#1e304d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:5px 6px; font-size:10px; cursor:pointer; }
+    .reply-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:6px; }
+    .reply-btn { text-align:left; background:#1e304d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 7px; font-size:10px; cursor:pointer; }
     .reply-btn:disabled { opacity:0.55; cursor:not-allowed; }
-    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:6px 7px; border-radius:7px; background:var(--card); border:1px solid var(--border); font-size:10px; }
-    .bp-link { display:block; padding:5px 7px; border-radius:6px; background:#1b2940; color:#e2e8f0; border:1px solid var(--border); font-size:10px; text-decoration:none; }
-    .modal-backdrop { position:fixed; inset:0; z-index:900; background:rgba(3,7,18,0.78); display:none; align-items:center; justify-content:center; padding:14px; }
+    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:7px 8px; border-radius:8px; background:var(--card); border:1px solid var(--border); font-size:11px; }
+    .prize-link { display:block; padding:8px; border-radius:8px; background:#1b2940; color:#f8fafc; border:1px solid rgba(212,175,55,0.35); font-size:11px; text-decoration:none; }
+    .modal-backdrop { position:fixed; inset:0; z-index:900; background:rgba(3,7,18,0.82); display:none; align-items:center; justify-content:center; padding:14px; }
     .modal-backdrop.open { display:flex; }
-    .ask-modal { width:100%; max-width:440px; max-height:78dvh; display:flex; flex-direction:column; gap:8px; background:var(--panel); border:2px solid var(--accent); border-radius:14px; padding:12px; box-shadow:0 18px 40px rgba(0,0,0,0.6); }
-    .scenario-list { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; }
-    .scenario-item { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:8px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); }
+    .modal-card { width:100%; max-width:460px; max-height:80dvh; display:flex; flex-direction:column; gap:8px; background:var(--panel); border:2px solid var(--accent); border-radius:14px; padding:12px; box-shadow:0 18px 40px rgba(0,0,0,0.65); }
+    .modal-scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; }
+    .scenario-item { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:9px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); }
     .scenario-item:hover { border-color:var(--accent); }
   </style>
 </head>
 <body>
   <div id="splash-screen">
     <h1 id="splash-typewriter" class="typewriter-text"></h1>
+    <div id="splash-lang-tag" class="splash-lang-tag">English</div>
+    <div class="loading-track"><div id="splash-loading-fill" class="loading-fill"></div></div>
     <p id="browser-telegram-notice" style="display:none;margin-top:12px;font-size:12px;color:#e2e8f0;"></p>
   </div>
   <div id="app-root">
     <header class="top-header">
-      <div style="display:flex;gap:5px;align-items:center;">
-        <a id="channel-link" class="btn" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">Channel</a>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <a id="channel-link" class="btn" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">#prize Channel</a>
         <span id="stage-badge" style="font-size:10px;color:var(--accent);font-weight:700;">Beta Onboarding</span>
       </div>
       <strong id="member-progress" style="font-size:10px;color:var(--muted);">1/15 to Pool</strong>
@@ -791,29 +826,49 @@ const HTML_PAGE = `<!DOCTYPE html>
       <div class="quota-bar">
         <span id="ads-stat">Ads: 0/24</span>
         <span id="posts-stat">Posts: 0/4</span>
-        <button id="open-ask-btn" class="btn" type="button">Ask</button>
-        <button id="watch-ad-btn" class="btn btn-gold" type="button">Watch Ad</button>
+        <span id="reply-credit-stat">Reply Ads: 0</span>
       </div>
-      <div class="dash-grid">
-        <section class="board-panel">
-          <div class="panel-title"><span>Clan Board (Ask &amp; Reply)</span><span style="color:var(--muted);font-weight:500;">12 Scenarios</span></div>
-          <div id="feed-view" style="display:flex;flex-direction:column;gap:6px;"></div>
-        </section>
-        <section class="board-panel">
-          <div class="panel-title"><span>🏆 Leaderboard</span><span style="color:var(--muted);font-weight:500;">Best = +Pts</span></div>
-          <div id="leaders-view" style="display:flex;flex-direction:column;gap:5px;"></div>
-          <div class="panel-title" style="margin-top:6px;"><span>Prize Pool Blueprints</span></div>
-          <div id="blueprints-view" style="display:flex;flex-direction:column;gap:4px;"></div>
-        </section>
+      <div class="action-grid">
+        <button id="open-clanboard-btn" class="btn" type="button">🛡️ Clan Board</button>
+        <button id="open-leaderboard-btn" class="btn" type="button">🏆 Leaderboard</button>
+        <button id="open-ask-btn" class="btn" type="button">❓ Ask Scenario</button>
+        <button id="watch-ad-btn" class="btn btn-gold" type="button">▶ Watch Ad (5m)</button>
+      </div>
+      <div class="prize-banner">
+        <span><strong>#prize reward + post</strong> drops live in channel</span>
+        <a id="prize-cta-link" class="btn btn-gold" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">Open</a>
       </div>
     </main>
   </div>
-  <div id="ask-modal-backdrop" class="modal-backdrop">
-    <div class="ask-modal">
-      <div class="panel-title"><span>Pick a Monthly Scenario (1 Post)</span><button id="close-ask-btn" class="btn" type="button">Close</button></div>
-      <div id="scenario-list" class="scenario-list"></div>
+
+  <!-- Clan Board Modal -->
+  <div id="clanboard-modal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="panel-title"><span>🛡️ Clan Board (Watch Ad to Reply Points)</span><button id="close-clanboard-btn" class="btn" type="button">Close</button></div>
+      <div id="feed-view" class="modal-scroll"></div>
     </div>
   </div>
+
+  <!-- Leaderboard Modal -->
+  <div id="leaderboard-modal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="panel-title"><span>🏆 Leaderboard &amp; #prize Rewards</span><button id="close-leaderboard-btn" class="btn" type="button">Close</button></div>
+      <div class="modal-scroll">
+        <div id="leaders-view" style="display:flex;flex-direction:column;gap:5px;"></div>
+        <div class="panel-title" style="margin-top:8px;"><span>Channel #prize reward + post</span></div>
+        <div id="channel-prizes-view" style="display:flex;flex-direction:column;gap:5px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ask Scenario Modal -->
+  <div id="ask-modal-backdrop" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="panel-title"><span>Pick a Monthly Scenario (1 Post)</span><button id="close-ask-btn" class="btn" type="button">Close</button></div>
+      <div id="scenario-list" class="modal-scroll"></div>
+    </div>
+  </div>
+
   <script type="module">
     import { applySplashBackground } from "./SplashBackgroundFile.js";
     applySplashBackground("splash-screen");
@@ -822,17 +877,23 @@ const HTML_PAGE = `<!DOCTYPE html>
 </body>
 </html>`;
 
-const INDEX_JS = `const SPLASH_PHRASES = ["Mafia's Online","Мафия Онлайн","Mafia's Online","Μαφία Online","Mafia's Online"];
+const INDEX_JS = `const SPLASH_SEQUENCE = [
+  { lang: "English", text: "Mafia's Online" },
+  { lang: "Russian", text: "Мафия Онлайн" },
+  { lang: "German", text: "Mafia Online" },
+  { lang: "Bemba", text: "Mafia Pa Intaneti" },
+  { lang: "English", text: "Mafia's Online" }
+];
 const state = {
   username: "capo_guest",
   dailyAdsWatched: 0,
   maxDailyAds: 24,
-  quota: { postsEarned: 0, postsUsed: 0, postsRemaining: 0, maxDailyPosts: 4 },
+  quota: { postsEarned: 0, postsUsed: 0, postsRemaining: 0, maxDailyPosts: 4, replyCredits: 0 },
   scenarios: [],
   repliesByScenario: {},
   posts: [],
   leaders: [],
-  blueprints: [],
+  channelPrizes: [],
   stageStatus: { memberCount: 1, prizePoolThreshold: 15, prizePoolActive: false },
   nextAdAt: 0
 };
@@ -840,12 +901,22 @@ let adsgramController = null;
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 async function runSplashTypewriter() {
   const el = document.getElementById("splash-typewriter");
+  const langEl = document.getElementById("splash-lang-tag");
+  const fillEl = document.getElementById("splash-loading-fill");
   if (!el) return;
-  for (const word of SPLASH_PHRASES) {
+  for (let s = 0; s < SPLASH_SEQUENCE.length; s++) {
+    const item = SPLASH_SEQUENCE[s];
+    if (langEl) langEl.textContent = item.lang;
     el.textContent = "";
-    for (let i = 1; i <= word.length; i++) { el.textContent = word.slice(0, i); await sleep(45); }
-    await sleep(220);
+    for (let i = 1; i <= item.text.length; i++) {
+      el.textContent = item.text.slice(0, i);
+      const pct = Math.round(((s + i / item.text.length) / SPLASH_SEQUENCE.length) * 100);
+      if (fillEl) fillEl.style.width = pct + "%";
+      await sleep(38);
+    }
+    await sleep(180);
   }
+  if (fillEl) fillEl.style.width = "100%";
 }
 function isInsideTelegram() {
   const tg = window.Telegram && window.Telegram.WebApp;
@@ -856,16 +927,23 @@ function getInitData() {
 }
 function syncUI() {
   document.getElementById("ads-stat").textContent = \`Ads: \${state.dailyAdsWatched}/\${state.maxDailyAds}\`;
-  document.getElementById("posts-stat").textContent = \`Posts: \${state.quota.postsUsed}/\${state.quota.maxDailyPosts} (\${state.quota.postsRemaining} left)\`;
+  document.getElementById("posts-stat").textContent = \`Posts: \${state.quota.postsUsed}/\${state.quota.maxDailyPosts} (\${state.quota.postsRemaining})\`;
+  document.getElementById("reply-credit-stat").textContent = \`Reply Ads: \${state.quota.replyCredits || 0}\`;
   const st = state.stageStatus || {};
   document.getElementById("stage-badge").textContent = st.prizePoolActive ? "Prize Pool Live" : "Beta Onboarding";
   document.getElementById("member-progress").textContent = st.prizePoolActive
     ? \`\${st.memberCount} Members • Live\`
     : \`\${st.memberCount}/\${st.prizePoolThreshold} to Pool\`;
   const adBtn = document.getElementById("watch-ad-btn");
-  const rem = Math.max(0, state.nextAdAt - Date.now());
-  adBtn.disabled = state.dailyAdsWatched >= state.maxDailyAds || rem > 0;
-  adBtn.textContent = rem > 0 ? \`\${Math.ceil(rem / 1000)}s\` : "Watch Ad";
+  const remMs = Math.max(0, state.nextAdAt - Date.now());
+  adBtn.disabled = state.dailyAdsWatched >= state.maxDailyAds || remMs > 0;
+  if (remMs > 0) {
+    const mins = Math.floor(remMs / 60000);
+    const secs = Math.floor((remMs % 60000) / 1000);
+    adBtn.textContent = \`Next \${mins}:\${String(secs).padStart(2, "0")}\`;
+  } else {
+    adBtn.textContent = "▶ Watch Ad";
+  }
 }
 function renderLeaders() {
   const el = document.getElementById("leaders-view");
@@ -873,10 +951,13 @@ function renderLeaders() {
     \`<div class="leader-row"><span>#\${i + 1} @\${r.username}</span><strong>\${r.points} pts</strong></div>\`
   ).join("");
 }
-function renderBlueprints() {
-  const el = document.getElementById("blueprints-view");
-  el.innerHTML = (state.blueprints || []).map((bp) =>
-    \`<a class="bp-link" href="\${bp.url}" target="_blank" rel="noopener noreferrer">📄 \${bp.title} (\${bp.type})</a>\`
+function renderChannelPrizes() {
+  const el = document.getElementById("channel-prizes-view");
+  el.innerHTML = (state.channelPrizes || []).map((p) =>
+    \`<a class="prize-link" href="\${p.url}" target="_blank" rel="noopener noreferrer">
+      <div style="font-weight:700;color:var(--accent);">\${p.tag} — \${p.title}</div>
+      <div style="color:#cbd5e1;font-size:10px;margin-top:2px;">\${p.detail}</div>
+    </a>\`
   ).join("");
 }
 function renderScenarioModalList() {
@@ -901,11 +982,13 @@ function renderFeed() {
     const isAuthor = post.author === state.username;
     const opts = state.repliesByScenario[post.scenarioId] || [];
     const alreadyReplied = (post.replies || []).some((r) => r.from === state.username);
+    const hasCredit = (state.quota.replyCredits || 0) > 0;
     const replyHtml = isAuthor
       ? \`<div class="post-meta">Your post • Replies: \${(post.replies || []).length}</div>\`
       : \`<div class="reply-grid">\${opts.map((o) =>
           \`<button class="reply-btn" data-pid="\${post.id}" data-rid="\${o.id}" \${alreadyReplied ? "disabled" : ""}>\${o.label} (+\${o.points}): \${o.text}</button>\`
-        ).join("")}</div>\`;
+        ).join("")}</div>
+        \${!alreadyReplied && !hasCredit ? '<div class="post-meta" style="color:var(--accent);margin-top:4px;">Tap Watch Ad first to unlock reply points.</div>' : ""}\`;
     return \`<div class="post-card">
       <div class="post-meta">\${post.icon || "🎭"} \${post.month || ""} • @\${post.author} • \${post.scenario || post.scenarioId}</div>
       <div>\${post.text}</div>
@@ -914,18 +997,26 @@ function renderFeed() {
   }).join("");
   feed.querySelectorAll(".reply-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if ((state.quota.replyCredits || 0) <= 0) {
+        alert("Watch 1 ad to unlock reply points!");
+        return;
+      }
       const res = await fetch("/api/questions/reply", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() },
         body: JSON.stringify({ postId: btn.dataset.pid, replyId: btn.dataset.rid })
       });
-      if (res.ok) {
-        const data = await res.json();
-        state.posts = data.posts || state.posts;
-        state.leaders = data.leaders || state.leaders;
-        renderFeed();
-        renderLeaders();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || "Watch 1 ad to unlock reply points!");
+        return;
       }
+      state.posts = data.posts || state.posts;
+      state.leaders = data.leaders || state.leaders;
+      state.quota = data.quota || state.quota;
+      renderFeed();
+      renderLeaders();
+      syncUI();
     });
   });
 }
@@ -937,23 +1028,27 @@ async function loadSession() {
   if (cfgRes.ok) {
     const cfg = await cfgRes.json();
     state.maxDailyAds = cfg.maxDailyAds || 24;
-    if (cfg.channelUrl) document.getElementById("channel-link").href = cfg.channelUrl;
+    if (cfg.channelUrl) {
+      document.getElementById("channel-link").href = cfg.channelUrl;
+      document.getElementById("prize-cta-link").href = cfg.channelUrl;
+    }
   }
   if (sesRes.ok) {
     const ses = await sesRes.json();
     state.username = ses.username || state.username;
     state.dailyAdsWatched = ses.dailyAdsWatched || 0;
     state.quota = ses.quota || state.quota;
+    state.nextAdAt = ses.nextAdAt || 0;
     state.scenarios = ses.scenarios || [];
     state.repliesByScenario = ses.repliesByScenario || {};
     state.posts = ses.posts || [];
     state.leaders = ses.leaders || [];
-    state.blueprints = ses.blueprints || [];
+    state.channelPrizes = ses.channelPrizes || [];
     state.stageStatus = ses.stageStatus || state.stageStatus;
     renderScenarioModalList();
     renderFeed();
     renderLeaders();
-    renderBlueprints();
+    renderChannelPrizes();
   }
   syncUI();
 }
@@ -974,6 +1069,7 @@ async function handleWatchAd() {
       state.quota = data.quota || state.quota;
       state.leaders = data.leaders || state.leaders;
       if (typeof data.nextAdAt === "number") state.nextAdAt = data.nextAdAt;
+      renderFeed();
       renderLeaders();
       syncUI();
     }
@@ -995,14 +1091,17 @@ async function handleCreatePost(scenarioId) {
   renderFeed();
   renderLeaders();
 }
+function bindModal(openId, closeId, modalId) {
+  const modal = document.getElementById(modalId);
+  document.getElementById(openId).addEventListener("click", () => modal.classList.add("open"));
+  document.getElementById(closeId).addEventListener("click", () => modal.classList.remove("open"));
+  modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.remove("open"); });
+}
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
-  document.getElementById("open-ask-btn").addEventListener("click", () => {
-    document.getElementById("ask-modal-backdrop").classList.add("open");
-  });
-  document.getElementById("close-ask-btn").addEventListener("click", () => {
-    document.getElementById("ask-modal-backdrop").classList.remove("open");
-  });
+  bindModal("open-clanboard-btn", "close-clanboard-btn", "clanboard-modal");
+  bindModal("open-leaderboard-btn", "close-leaderboard-btn", "leaderboard-modal");
+  bindModal("open-ask-btn", "close-ask-btn", "ask-modal-backdrop");
   if (!isInsideTelegram()) {
     await runSplashTypewriter();
     const n = document.getElementById("browser-telegram-notice");
