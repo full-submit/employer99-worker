@@ -1,0 +1,5 @@
+id,scenario,question,image
+"scn-01","Midnight Docks","Rival crews test our docks every single midnight. What is your call?","/api/question-image"
+"scn-02","Ledger Audit","A trusted captain hides cash inside ledger books. How do you respond?","/api/question-image"
+"scn-03","Wiretap Alert","Federal agents wiretap our downtown social club phone. First move?","/api/question-image"
+"scn-04","Border Convoy","Smuggled weapons sit delayed at the northern border. Your order?","/api/question-image"
