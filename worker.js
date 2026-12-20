@@ -227,6 +227,7 @@ const MEMORY_POSTS = [
     author: "don_vance",
     scenarioId: seedScenario.id,
     month: seedScenario.month,
+    monthIndex: seedScenario.monthIndex,
     icon: seedScenario.icon,
     scenario: seedScenario.scenario,
     text: seedScenario.question,
@@ -567,7 +568,13 @@ export default {
       const membersMap = await loadAllMembers(env);
       const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
       const member = normalizeMember(membersMap, username, maxTries);
-      const posts = await loadAllPosts(env);
+      const allPosts = await loadAllPosts(env);
+      const monthPosts = allPosts.filter((p) => {
+        const pIdx = typeof p.monthIndex === "number"
+          ? p.monthIndex
+          : (SCENARIO_CATALOG.find((s) => s.id === p.scenarioId)?.monthIndex ?? activeMonth.monthIndex);
+        return pIdx === activeMonth.monthIndex;
+      });
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       const channelUrl = (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL;
       const usedScenarioIds = getUsedScenarioIdsForMonth(member, activeMonth.monthKey);
@@ -585,7 +592,7 @@ export default {
         activeMonthIndex: activeMonth.monthIndex,
         activeMonthKey: activeMonth.monthKey,
         usedScenarioIds,
-        posts,
+        posts: monthPosts,
         scenarios: monthScenarios,
         repliesByScenario: REPLIES_BY_SCENARIO,
         leaders: buildLeaders(membersMap),
@@ -624,12 +631,13 @@ export default {
         );
       }
       member.usedScenariosByMonth[activeMonth.monthKey] = [...usedScenarioIds, scenario.id];
-      const posts = await loadAllPosts(env);
+      const allPosts = await loadAllPosts(env);
       const post = {
         id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         author: username,
         scenarioId: scenario.id,
         month: scenario.month,
+        monthIndex: scenario.monthIndex,
         monthKey: activeMonth.monthKey,
         icon: scenario.icon,
         scenario: scenario.scenario,
@@ -637,21 +645,27 @@ export default {
         createdAt: Date.now(),
         replies: []
       };
-      posts.unshift(post);
+      allPosts.unshift(post);
       member.dailyPostsCreated += 1;
       await saveAllMembers(env, membersMap);
-      await saveAllPosts(env, posts);
+      await saveAllPosts(env, allPosts);
       const updatedUsed = getUsedScenarioIdsForMonth(member, activeMonth.monthKey);
       const remainingScenarios = SCENARIO_CATALOG.filter(
         (s) => s.monthIndex === activeMonth.monthIndex && !updatedUsed.includes(s.id)
       );
+      const monthPosts = allPosts.filter((p) => {
+        const pIdx = typeof p.monthIndex === "number"
+          ? p.monthIndex
+          : (SCENARIO_CATALOG.find((s) => s.id === p.scenarioId)?.monthIndex ?? activeMonth.monthIndex);
+        return pIdx === activeMonth.monthIndex;
+      });
       return Response.json({
         ok: true,
         post,
         quota: getPostQuota(member),
         usedScenarioIds: updatedUsed,
         scenarios: remainingScenarios,
-        posts,
+        posts: monthPosts,
         leaders: buildLeaders(membersMap)
       });
     }
@@ -661,8 +675,8 @@ export default {
       const responder = parseUsername(request.headers.get("X-Telegram-Init-Data"));
       const responderMember = normalizeMember(membersMap, responder, maxTries);
       const body = await request.json().catch(() => ({}));
-      const posts = await loadAllPosts(env);
-      const post = posts.find((p) => p.id === body.postId);
+      const allPosts = await loadAllPosts(env);
+      const post = allPosts.find((p) => p.id === body.postId);
       if (!post) {
         return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
       }
@@ -696,11 +710,17 @@ export default {
       authorMember.points += chosen.points;
       responderMember.points += chosen.points;
       await saveAllMembers(env, membersMap);
-      await saveAllPosts(env, posts);
+      await saveAllPosts(env, allPosts);
+      const monthPosts = allPosts.filter((p) => {
+        const pIdx = typeof p.monthIndex === "number"
+          ? p.monthIndex
+          : (SCENARIO_CATALOG.find((s) => s.id === p.scenarioId)?.monthIndex ?? activeMonth.monthIndex);
+        return pIdx === activeMonth.monthIndex;
+      });
       return Response.json({
         ok: true,
         post,
-        posts,
+        posts: monthPosts,
         quota: getPostQuota(responderMember),
         pointsEarned: chosen.points,
         leaders: buildLeaders(membersMap)
@@ -887,7 +907,7 @@ const HTML_PAGE = `<!DOCTYPE html>
         </div>
         <div id="clanboard-panel" class="top-stage-overlay">
           <div class="panel-title">
-            <span>🛡️ Clan Board</span>
+            <span id="clanboard-panel-title">🛡️ Clan Board</span>
             <button id="close-clanboard-btn" class="btn" type="button">Close</button>
           </div>
           <div id="feed-view" class="panel-scroll"></div>
@@ -938,7 +958,11 @@ const HTML_PAGE = `<!DOCTYPE html>
 </body>
 </html>`;
 
-const INDEX_JS = `const SPLASH_SEQUENCE = [
+const INDEX_JS = `const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+const SPLASH_SEQUENCE = [
   { lang: "English", text: "Mafia's Online" },
   { lang: "Russian", text: "Мафия Онлайн" },
   { lang: "German", text: "Mafia Online" },
@@ -957,7 +981,8 @@ const state = {
   username: "capo_guest",
   dailyAdsWatched: 0,
   maxDailyAds: 24,
-  activeMonth: "January",
+  activeMonth: MONTH_NAMES[new Date().getMonth()],
+  activeMonthIndex: new Date().getMonth(),
   activeMonthKey: "",
   usedScenarioIds: [],
   quota: { postsEarned: 0, postsUsed: 0, postsRemaining: 0, maxDailyPosts: 4, replyCredits: 0 },
@@ -1067,16 +1092,21 @@ function renderChannelPrizes() {
   ).join("");
 }
 function renderScenarioModalList() {
+  const worldMonthIdx = new Date().getMonth();
+  const worldMonthName = MONTH_NAMES[worldMonthIdx];
   const titleEl = document.getElementById("ask-panel-title");
+  const monthScenarios = (state.scenarios || []).filter(
+    (s) => s.monthIndex === worldMonthIdx && !(state.usedScenarioIds || []).includes(s.id)
+  );
   if (titleEl) {
-    titleEl.textContent = `❓ ${state.activeMonth} Left (${state.scenarios.length}/8)`;
+    titleEl.textContent = `❓ ${worldMonthName} Left (${monthScenarios.length}/8)`;
   }
   const list = document.getElementById("scenario-list");
-  if (!state.scenarios.length) {
-    list.innerHTML = `<div class="post-card">You have used all 8 ${state.activeMonth} scenarios for this month. New ones unlock next month (or next ${state.activeMonth}).</div>`;
+  if (!monthScenarios.length) {
+    list.innerHTML = `<div class="post-card">You have used all 8 ${worldMonthName} scenarios for this month. New ones unlock next month (or next ${worldMonthName}).</div>`;
     return;
   }
-  list.innerHTML = state.scenarios.map((s) =>
+  list.innerHTML = monthScenarios.map((s) =>
     `<button class="scenario-item" data-sid="${s.id}" type="button">
       <div style="font-weight:700;color:var(--accent);margin-bottom:2px;">${s.icon} ${s.month} — ${s.scenario}</div>
       <div>${s.question}</div>
@@ -1087,12 +1117,23 @@ function renderScenarioModalList() {
   });
 }
 function renderFeed() {
+  const worldMonthIdx = new Date().getMonth();
+  const worldMonthName = MONTH_NAMES[worldMonthIdx];
+  const clanTitle = document.getElementById("clanboard-panel-title");
+  const monthPosts = (state.posts || []).filter((post) => {
+    if (typeof post.monthIndex === "number") return post.monthIndex === worldMonthIdx;
+    if (post.month) return post.month === worldMonthName;
+    return true;
+  });
+  if (clanTitle) {
+    clanTitle.textContent = `🛡️ ${worldMonthName} Clan Board`;
+  }
   const feed = document.getElementById("feed-view");
-  if (!state.posts.length) {
-    feed.innerHTML = '<div class="post-card">No mafia questions yet. Watch 6 ads to unlock 1 post.</div>';
+  if (!monthPosts.length) {
+    feed.innerHTML = `<div class="post-card">No ${worldMonthName} mafia questions yet. Watch 6 ads to unlock 1 post.</div>`;
     return;
   }
-  feed.innerHTML = state.posts.map((post) => {
+  feed.innerHTML = monthPosts.map((post) => {
     const isAuthor = post.author === state.username;
     const opts = state.repliesByScenario[post.scenarioId] || [];
     const alreadyReplied = (post.replies || []).some((r) => r.from === state.username);
@@ -1115,7 +1156,7 @@ function renderFeed() {
       </div>`;
     }
     return `<div class="post-card">
-      <div class="post-meta">${post.icon || "🎭"} ${post.month || ""} • @${post.author} • ${post.scenario || post.scenarioId}</div>
+      <div class="post-meta">${post.icon || "🎭"} ${post.month || worldMonthName} • @${post.author} • ${post.scenario || post.scenarioId}</div>
       <div>${post.text}</div>
       ${actionHtml}
     </div>`;
@@ -1167,6 +1208,7 @@ async function loadSession() {
     const cfg = await cfgRes.json();
     state.maxDailyAds = cfg.maxDailyAds || 24;
     if (cfg.activeMonth) state.activeMonth = cfg.activeMonth;
+    if (typeof cfg.activeMonthIndex === "number") state.activeMonthIndex = cfg.activeMonthIndex;
     if (cfg.activeMonthKey) state.activeMonthKey = cfg.activeMonthKey;
     if (cfg.newsHeadlines) state.newsHeadlines = cfg.newsHeadlines;
     if (cfg.channelUrl) {
@@ -1182,6 +1224,7 @@ async function loadSession() {
     state.quota = ses.quota || state.quota;
     state.nextAdAt = ses.nextAdAt || 0;
     if (ses.activeMonth) state.activeMonth = ses.activeMonth;
+    if (typeof ses.activeMonthIndex === "number") state.activeMonthIndex = ses.activeMonthIndex;
     if (ses.activeMonthKey) state.activeMonthKey = ses.activeMonthKey;
     state.usedScenarioIds = ses.usedScenarioIds || [];
     state.scenarios = ses.scenarios || [];
