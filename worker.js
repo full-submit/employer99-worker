@@ -804,28 +804,37 @@ const HTML_PAGE = `<!DOCTYPE html>
     .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:11px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:4px; }
     .btn:disabled { opacity:0.5; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
-    .dashboard { flex:1; min-height:0; width:100%; max-width:520px; margin:0 auto; padding:8px 12px 10px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; overflow:hidden; }
-    .comic-profile-wrap { flex-shrink:0; width:230px; height:215px; margin:0 auto; border:2.5px solid #111827; border-radius:14px; background:#f5efe1; box-shadow:4px 4px 0 #111827; overflow:hidden; padding:4px; display:flex; align-items:center; justify-content:center; }
-    .comic-profile-img { width:100%; height:100%; object-fit:contain; object-position:center; border-radius:10px; display:block; }
+
+    /* Split Screen: Top Half Comic Stage + Bottom Half Clan/Leaderboard Controls */
+    .dashboard { flex:1; min-height:0; width:100%; max-width:520px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; }
+
+    /* Top Half: comic-question.jpg fits edge-to-edge + hosts dark-shaded panels when open */
+    .top-half-stage { position:relative; flex:1 1 50%; min-height:0; width:100%; overflow:hidden; background:#090e1a; border-bottom:2px solid var(--accent); }
+    .comic-stage-img { width:100%; height:100%; object-fit:cover; object-position:center top; display:block; transition:filter 0.25s ease, transform 0.25s ease; }
+    .top-half-stage.panel-open .comic-stage-img { filter:brightness(0.28) blur(1px); transform:scale(1.02); }
+    .top-stage-overlay { position:absolute; inset:0; background:rgba(3,7,18,0.62); display:none; flex-direction:column; padding:8px; gap:6px; z-index:10; }
+    .top-stage-overlay.open { display:flex; }
+
+    /* Bottom Half: Quota + Clan Board / Leaderboard / Ask / Watch Ad + Prize Banner */
+    .bottom-half-dock { flex:0 0 auto; max-height:50%; width:100%; padding:10px 12px 12px; display:flex; flex-direction:column; justify-content:center; gap:8px; background:var(--bg); overflow:hidden; }
     .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:7px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:11px; text-align:center; }
     .action-grid { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:7px; }
-    .action-grid .btn { padding:10px 10px; font-size:12px; border-radius:10px; }
+    .action-grid .btn { padding:11px 10px; font-size:12px; border-radius:10px; }
+    .action-grid .btn.active-tab { border-color:var(--accent); box-shadow:0 0 0 1px rgba(212,175,55,0.45); }
     .prize-banner { width:100%; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); border-radius:10px; padding:7px 10px; font-size:11px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:8px; }
-    .panel-title { position:relative; z-index:2; font-size:12px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; background:rgba(10,16,30,0.78); padding:6px 8px; border-radius:8px; border:1px solid rgba(212,175,55,0.32); }
-    .post-card { background:rgba(16,24,39,0.84); border:1px solid rgba(255,255,255,0.2); border-radius:9px; padding:8px; font-size:11px; backdrop-filter:blur(3px); }
+
+    .panel-title { position:relative; z-index:2; flex-shrink:0; font-size:12px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; background:rgba(10,16,30,0.88); padding:6px 8px; border-radius:8px; border:1px solid rgba(212,175,55,0.4); }
+    .panel-scroll { position:relative; z-index:2; flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; -webkit-overflow-scrolling:touch; }
+    .post-card { background:rgba(16,24,39,0.88); border:1px solid rgba(255,255,255,0.22); border-radius:9px; padding:8px; font-size:11px; backdrop-filter:blur(3px); }
     .post-meta { font-size:10px; color:#cbd5e1; margin-bottom:3px; }
     .reply-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:6px; }
     .reply-btn { text-align:left; background:rgba(30,48,77,0.92); color:var(--text); border:1px solid rgba(255,255,255,0.22); border-radius:6px; padding:6px 7px; font-size:10px; cursor:pointer; }
     .reply-btn:disabled { opacity:0.55; cursor:not-allowed; }
-    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:7px 8px; border-radius:8px; background:rgba(16,24,39,0.84); border:1px solid rgba(255,255,255,0.2); font-size:11px; backdrop-filter:blur(3px); }
-    .prize-link { display:block; padding:8px; border-radius:8px; background:rgba(20,30,50,0.86); color:#f8fafc; border:1px solid rgba(212,175,55,0.42); font-size:11px; text-decoration:none; backdrop-filter:blur(3px); }
-    .modal-backdrop { position:fixed; inset:0; z-index:900; background:rgba(3,7,18,0.82); display:none; align-items:center; justify-content:center; padding:14px; }
-    .modal-backdrop.open { display:flex; }
-    .modal-card { position:relative; width:100%; max-width:460px; height:80dvh; max-height:80dvh; display:flex; flex-direction:column; gap:8px; background-color:#101827; background-image:linear-gradient(rgba(7,11,20,0.58), rgba(7,11,20,0.72)), url("/api/question-image"); background-size:100% 100%; background-position:center center; background-repeat:no-repeat; border:2px solid var(--accent); border-radius:14px; padding:12px; box-shadow:0 18px 40px rgba(0,0,0,0.72); overflow:hidden; }
-    .modal-scroll { position:relative; z-index:2; flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; }
-    .scenario-item { background:rgba(16,24,39,0.86); border:1px solid rgba(255,255,255,0.2); border-radius:9px; padding:9px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); backdrop-filter:blur(3px); }
+    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:7px 8px; border-radius:8px; background:rgba(16,24,39,0.88); border:1px solid rgba(255,255,255,0.22); font-size:11px; backdrop-filter:blur(3px); }
+    .prize-link { display:block; padding:8px; border-radius:8px; background:rgba(20,30,50,0.9); color:#f8fafc; border:1px solid rgba(212,175,55,0.45); font-size:11px; text-decoration:none; backdrop-filter:blur(3px); }
+    .scenario-item { background:rgba(16,24,39,0.88); border:1px solid rgba(255,255,255,0.22); border-radius:9px; padding:9px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); backdrop-filter:blur(3px); }
     .scenario-item:hover { border-color:var(--accent); }
-    .reply-picker-card { background:rgba(16,24,39,0.9); border:1px solid rgba(212,175,55,0.45); border-radius:10px; padding:9px; display:flex; flex-direction:column; gap:6px; backdrop-filter:blur(4px); }
+    .reply-picker-card { background:rgba(16,24,39,0.92); border:1px solid rgba(212,175,55,0.45); border-radius:10px; padding:9px; display:flex; flex-direction:column; gap:6px; backdrop-filter:blur(4px); }
   </style>
 </head>
 <body>
@@ -856,54 +865,63 @@ const HTML_PAGE = `<!DOCTYPE html>
       </div>
       <strong id="member-progress" style="font-size:10px;color:var(--muted);">1/15 to Pool</strong>
     </header>
+
     <main class="dashboard">
-      <div class="comic-profile-wrap">
-        <img class="comic-profile-img" src="/api/question-image" alt="Mafia Comic Card" draggable="false" />
-      </div>
-      <div class="quota-bar">
-        <span id="ads-stat">Ads: 0/24</span>
-        <span id="posts-stat">Posts: 0/4</span>
-        <span id="reply-credit-stat">Reply Ads: 0</span>
-      </div>
-      <div class="action-grid">
-        <button id="open-clanboard-btn" class="btn" type="button">🛡️ Clan Board</button>
-        <button id="open-leaderboard-btn" class="btn" type="button">🏆 Leaderboard</button>
-        <button id="open-ask-btn" class="btn" type="button">❓ Ask Scenario</button>
-        <button id="watch-ad-btn" class="btn btn-gold" type="button">▶ Watch Ad (5m)</button>
-      </div>
-      <div class="prize-banner">
-        <span><strong>#prize reward + post</strong> drops live in channel</span>
-        <a id="prize-cta-link" class="btn btn-gold" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">Open</a>
-      </div>
+      <!-- TOP HALF: comic-question.jpg fits full top half & shades dark when a panel opens inside it -->
+      <section id="top-half-stage" class="top-half-stage">
+        <img class="comic-stage-img" src="/api/question-image" alt="Mafia Comic Scene" draggable="false" />
+
+        <!-- Clan Board Panel (opens in top half over shaded comic) -->
+        <div id="clanboard-panel" class="top-stage-overlay">
+          <div class="panel-title">
+            <span>🛡️ Clan Board</span>
+            <button id="close-clanboard-btn" class="btn" type="button">Close</button>
+          </div>
+          <div id="feed-view" class="panel-scroll"></div>
+        </div>
+
+        <!-- Leaderboard Panel (opens in top half over shaded comic) -->
+        <div id="leaderboard-panel" class="top-stage-overlay">
+          <div class="panel-title">
+            <span>🏆 Leaderboard &amp; #prize</span>
+            <button id="close-leaderboard-btn" class="btn" type="button">Close</button>
+          </div>
+          <div class="panel-scroll">
+            <div id="leaders-view" style="display:flex;flex-direction:column;gap:5px;"></div>
+            <div class="panel-title" style="margin-top:8px;"><span>Channel #prize reward + post</span></div>
+            <div id="channel-prizes-view" style="display:flex;flex-direction:column;gap:5px;"></div>
+          </div>
+        </div>
+
+        <!-- Ask Scenario Panel (opens in top half over shaded comic) -->
+        <div id="ask-panel" class="top-stage-overlay">
+          <div class="panel-title">
+            <span>❓ Pick Monthly Scenario</span>
+            <button id="close-ask-btn" class="btn" type="button">Close</button>
+          </div>
+          <div id="scenario-list" class="panel-scroll"></div>
+        </div>
+      </section>
+
+      <!-- BOTTOM HALF: Clan Board / Leaderboard / Ask / Watch Ad Controls -->
+      <section class="bottom-half-dock">
+        <div class="quota-bar">
+          <span id="ads-stat">Ads: 0/24</span>
+          <span id="posts-stat">Posts: 0/4</span>
+          <span id="reply-credit-stat">Reply Ads: 0</span>
+        </div>
+        <div class="action-grid">
+          <button id="open-clanboard-btn" class="btn" type="button">🛡️ Clan Board</button>
+          <button id="open-leaderboard-btn" class="btn" type="button">🏆 Leaderboard</button>
+          <button id="open-ask-btn" class="btn" type="button">❓ Ask Scenario</button>
+          <button id="watch-ad-btn" class="btn btn-gold" type="button">▶ Watch Ad (5m)</button>
+        </div>
+        <div class="prize-banner">
+          <span><strong>#prize reward + post</strong> drops live in channel</span>
+          <a id="prize-cta-link" class="btn btn-gold" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">Open</a>
+        </div>
+      </section>
     </main>
-  </div>
-
-  <!-- Clan Board Modal -->
-  <div id="clanboard-modal" class="modal-backdrop">
-    <div class="modal-card">
-      <div class="panel-title"><span>🛡️ Clan Board (Watch Ad to Reply Points)</span><button id="close-clanboard-btn" class="btn" type="button">Close</button></div>
-      <div id="feed-view" class="modal-scroll"></div>
-    </div>
-  </div>
-
-  <!-- Leaderboard Modal -->
-  <div id="leaderboard-modal" class="modal-backdrop">
-    <div class="modal-card">
-      <div class="panel-title"><span>🏆 Leaderboard &amp; #prize Rewards</span><button id="close-leaderboard-btn" class="btn" type="button">Close</button></div>
-      <div class="modal-scroll">
-        <div id="leaders-view" style="display:flex;flex-direction:column;gap:5px;"></div>
-        <div class="panel-title" style="margin-top:8px;"><span>Channel #prize reward + post</span></div>
-        <div id="channel-prizes-view" style="display:flex;flex-direction:column;gap:5px;"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Ask Scenario Modal -->
-  <div id="ask-modal-backdrop" class="modal-backdrop">
-    <div class="modal-card">
-      <div class="panel-title"><span>Pick a Monthly Scenario (1 Post)</span><button id="close-ask-btn" class="btn" type="button">Close</button></div>
-      <div id="scenario-list" class="modal-scroll"></div>
-    </div>
   </div>
 
   <script type="module">
@@ -1161,22 +1179,34 @@ async function handleCreatePost(scenarioId) {
   state.quota = data.quota || state.quota;
   state.posts = data.posts || state.posts;
   state.leaders = data.leaders || state.leaders;
-  document.getElementById("ask-modal-backdrop").classList.remove("open");
+  closeTopPanels();
   syncUI();
   renderFeed();
   renderLeaders();
 }
-function bindModal(openId, closeId, modalId) {
-  const modal = document.getElementById(modalId);
-  document.getElementById(openId).addEventListener("click", () => modal.classList.add("open"));
-  document.getElementById(closeId).addEventListener("click", () => modal.classList.remove("open"));
-  modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.remove("open"); });
+function closeTopPanels() {
+  document.getElementById("top-half-stage").classList.remove("panel-open");
+  ["clanboard-panel", "leaderboard-panel", "ask-panel"].forEach((id) => {
+    document.getElementById(id).classList.remove("open");
+  });
+  ["open-clanboard-btn", "open-leaderboard-btn", "open-ask-btn"].forEach((id) => {
+    document.getElementById(id).classList.remove("active-tab");
+  });
+}
+function openTopPanel(panelId, btnId) {
+  closeTopPanels();
+  document.getElementById("top-half-stage").classList.add("panel-open");
+  document.getElementById(panelId).classList.add("open");
+  document.getElementById(btnId).classList.add("active-tab");
 }
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
-  bindModal("open-clanboard-btn", "close-clanboard-btn", "clanboard-modal");
-  bindModal("open-leaderboard-btn", "close-leaderboard-btn", "leaderboard-modal");
-  bindModal("open-ask-btn", "close-ask-btn", "ask-modal-backdrop");
+  document.getElementById("open-clanboard-btn").addEventListener("click", () => openTopPanel("clanboard-panel", "open-clanboard-btn"));
+  document.getElementById("open-leaderboard-btn").addEventListener("click", () => openTopPanel("leaderboard-panel", "open-leaderboard-btn"));
+  document.getElementById("open-ask-btn").addEventListener("click", () => openTopPanel("ask-panel", "open-ask-btn"));
+  document.getElementById("close-clanboard-btn").addEventListener("click", closeTopPanels);
+  document.getElementById("close-leaderboard-btn").addEventListener("click", closeTopPanels);
+  document.getElementById("close-ask-btn").addEventListener("click", closeTopPanels);
   if (!isInsideTelegram()) {
     await runSplashTypewriter();
     const n = document.getElementById("browser-telegram-notice");
