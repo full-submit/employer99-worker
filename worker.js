@@ -1,12 +1,15 @@
 const RANK_POINTS = [40, 25, 15, 5];
 const WEEKLY_TRIES_MAX = 3;
 const MAX_DAILY_ADS = 24;
-const AD_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour (set to 0 in env via AD_COOLDOWN_MINUTES=0 for back-to-back)
+const AD_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour (set AD_COOLDOWN_MINUTES=0 in env for back-to-back)
 const BETA_MEMBER_THRESHOLD = 5;
 const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 
 const DEFAULT_SPLASH_IMAGE =
   "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg";
+
+const DEFAULT_QUESTION_IMAGE =
+  "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/comic-question.jpg";
 
 const DEFAULT_CHANNEL_URL = "https://t.me/whisperchannels";
 
@@ -59,6 +62,9 @@ function parseUsername(initDataHeader) {
       const parsed = JSON.parse(rawUser);
       if (parsed && typeof parsed.username === "string" && parsed.username.trim()) {
         return parsed.username.trim();
+      }
+      if (parsed && parsed.id) {
+        return `tg_${parsed.id}`;
       }
     }
   } catch (_) {}
@@ -197,26 +203,18 @@ function normalizeMember(map, username, maxTries) {
 
   const m = map.get(username);
   m.calendar = m.calendar || {};
-  if (typeof m.lastAdAt !== "number") {
-    m.lastAdAt = 0;
-  }
+  if (typeof m.lastAdAt !== "number") m.lastAdAt = 0;
   if (m.dailyAdDate !== today) {
     m.dailyAdDate = today;
     m.dailyAdsWatched = 0;
   }
-  if (typeof m.dailyAdsWatched !== "number") {
-    m.dailyAdsWatched = 0;
-  }
+  if (typeof m.dailyAdsWatched !== "number") m.dailyAdsWatched = 0;
   if (m.weekKey !== wk) {
     m.weekKey = wk;
     m.weeklyTries = maxTries;
   }
-  if (m.year !== yr) {
-    m.year = yr;
-  }
-  if (m.weeklyTries > maxTries) {
-    m.weeklyTries = maxTries;
-  }
+  if (m.year !== yr) m.year = yr;
+  if (m.weeklyTries > maxTries) m.weeklyTries = maxTries;
   return m;
 }
 
@@ -357,6 +355,21 @@ export default {
       return new Response(upstream.body, { status: 200, headers });
     }
 
+    if (path === "/api/question-image") {
+      const targetUrl = (env && env.QUESTION_IMAGE_URL) || DEFAULT_QUESTION_IMAGE;
+      let upstream = await fetch(targetUrl);
+      if (!upstream.ok) {
+        upstream = await fetch(DEFAULT_SPLASH_IMAGE);
+      }
+      if (!upstream.ok) {
+        return new Response("Question image fetch failed", { status: upstream.status });
+      }
+      const headers = new Headers();
+      headers.set("Content-Type", detectImageMime(targetUrl, upstream.headers.get("Content-Type")));
+      headers.set("Cache-Control", "public, max-age=300");
+      return new Response(upstream.body, { status: 200, headers });
+    }
+
     if (path === "/api/members" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
@@ -415,8 +428,9 @@ export default {
       const username = `tg_${telegramId}`;
       const member = normalizeMember(membersMap, username, maxTries);
       const nowMs = Date.now();
+      const elapsedMs = member.lastAdAt ? nowMs - member.lastAdAt : cooldownMs;
 
-      if (member.dailyAdsWatched < maxDailyAds) {
+      if (member.dailyAdsWatched < maxDailyAds && (cooldownMs === 0 || elapsedMs >= cooldownMs)) {
         member.lastAdAt = nowMs;
         member.dailyAdsWatched += 1;
         member.adsWatched += 1;
@@ -574,21 +588,24 @@ const HTML_PAGE = `<!DOCTYPE html>
     .prize-pool { text-align:right; line-height:1.15; flex-shrink:0; }
     .prize-pool span { display:block; font-size:9px; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em; }
     .prize-pool strong { font-size:13px; color:var(--accent); }
-    .container { flex:1; width:100%; max-width:680px; margin:0 auto; padding:8px 10px 10px; display:flex; flex-direction:column; gap:7px; overflow:hidden; }
-    .stage-banner { flex-shrink:0; padding:6px 10px; border-radius:10px; background:var(--panel); border:1px solid rgba(212,175,55,0.35); color:var(--text); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; }
-    .action-bar-row { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:nowrap; padding:7px 8px; border-radius:10px; background:var(--panel); border:1px solid var(--border); }
+    .container { flex:1; min-height:0; width:100%; max-width:680px; margin:0 auto; padding:6px 10px 8px; display:flex; flex-direction:column; gap:6px; overflow:hidden; }
+    .stage-banner { flex-shrink:0; padding:5px 10px; border-radius:10px; background:var(--panel); border:1px solid rgba(212,175,55,0.35); color:var(--text); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; }
+    .action-bar-row { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:nowrap; padding:6px 8px; border-radius:10px; background:var(--panel); border:1px solid var(--border); }
     .action-bar-row > * { flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11px; text-align:center; }
     .stat-pill { color:var(--text); font-weight:600; padding:6px 4px; background:var(--card); border:1px solid var(--border); border-radius:9px; }
     .channel-inline-link { display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:6px 6px; border-radius:9px; background:rgba(212,175,55,0.14); border:1px solid rgba(212,175,55,0.4); color:var(--text); font-weight:600; text-decoration:none; }
     .channel-inline-thumb { width:15px; height:15px; border-radius:50%; object-fit:cover; flex-shrink:0; }
-    .score-strip { flex-shrink:0; display:flex; justify-content:space-between; align-items:center; padding:4px 8px; font-size:12px; color:var(--muted); }
+    .score-strip { flex-shrink:0; display:flex; justify-content:space-between; align-items:center; padding:2px 8px; font-size:12px; color:var(--muted); }
     .score-strip strong { color:var(--accent); }
-    .survey-card { flex:1; display:flex; flex-direction:column; justify-content:space-between; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:12px; overflow:hidden; opacity:1; transform:translateY(0); transition:opacity 0.25s ease, transform 0.25s ease; }
+    .survey-card { flex:1; min-height:0; display:flex; flex-direction:column; gap:6px; background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:10px; overflow:hidden; opacity:1; transform:translateY(0); transition:opacity 0.25s ease, transform 0.25s ease; }
     .survey-card.fade-out { opacity:0; transform:translateY(-6px); }
-    #question-text { margin:4px 0 8px; font-size:16px; line-height:1.3; }
-    #options-list { flex:1; display:flex; flex-direction:column; justify-content:center; gap:6px; overflow:hidden; }
-    .option-item { display:flex; align-items:center; gap:9px; padding:8px 10px; margin:0; border-radius:10px; background:var(--card); border:1px solid var(--border); cursor:pointer; font-size:13px; line-height:1.25; }
-    .option-item input[type="checkbox"] { width:16px; height:16px; flex-shrink:0; accent-color:var(--accent); }
+    #question-text { flex-shrink:0; margin:0; font-size:14px; line-height:1.25; }
+    #options-list { flex-shrink:0; display:flex; flex-direction:column; gap:5px; }
+    .option-item { display:flex; align-items:center; gap:8px; padding:6px 9px; margin:0; border-radius:9px; background:var(--card); border:1px solid var(--border); cursor:pointer; font-size:12px; line-height:1.2; }
+    .option-item input[type="checkbox"] { width:15px; height:15px; flex-shrink:0; accent-color:var(--accent); }
+    .submit-row { flex-shrink:0; display:flex; justify-content:flex-end; }
+    .comic-panel-wrap { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; border:2.5px solid #111827; border-radius:9px; background:#f5efe1; box-shadow:3px 3px 0 #111827; overflow:hidden; padding:3px; }
+    .comic-panel-img { width:100%; height:100%; object-fit:cover; object-position:center top; border-radius:5px; display:block; pointer-events:none; -webkit-user-select:none; user-select:none; }
     #leaderboard-list { flex:1; overflow-y:auto; padding-right:2px; }
     .leader-row { display:flex; justify-content:space-between; align-items:center; padding:9px 11px; margin-bottom:6px; border-radius:10px; background:var(--card); border:1px solid var(--border); font-size:13px; }
     .drawer-backdrop { position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:60; display:none; }
@@ -648,8 +665,11 @@ const HTML_PAGE = `<!DOCTYPE html>
       <section id="survey-view" class="survey-card">
         <h2 id="question-text"></h2>
         <form id="options-list"></form>
-        <div style="margin-top:8px;display:flex;justify-content:flex-end;">
-          <button id="submit-answer-btn" class="btn btn-gold" style="width:100%;padding:10px;">Submit &amp; Next</button>
+        <div class="submit-row">
+          <button id="submit-answer-btn" class="btn btn-gold" style="width:100%;padding:8px;">Submit &amp; Next</button>
+        </div>
+        <div class="comic-panel-wrap">
+          <img id="question-comic-img" class="comic-panel-img" src="/api/question-image" alt="Mafia's Online Comic Scene" draggable="false" />
         </div>
       </section>
       <section id="leaderboard-view" class="survey-card" style="display:none;">
@@ -683,6 +703,7 @@ const HTML_PAGE = `<!DOCTYPE html>
 
 const INDEX_JS = `const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const RANK_POINTS = [40, 25, 15, 5];
+const DEFAULT_COMIC_IMG = "/api/question-image";
 const SPLASH_PHRASES = [
   "Mafia's Online",
   "Мафия Онлайн",
@@ -799,12 +820,8 @@ function dailyAdStorageKey() {
   const today = new Date().toISOString().slice(0, 10);
   return \`mafia_daily_ads_\${uname}_\${today}\`;
 }
-function getLocalDailyAds() {
-  return Number(localStorage.getItem(dailyAdStorageKey()) || 0);
-}
-function setLocalDailyAds(count) {
-  localStorage.setItem(dailyAdStorageKey(), String(count));
-}
+function getLocalDailyAds() { return Number(localStorage.getItem(dailyAdStorageKey()) || 0); }
+function setLocalDailyAds(count) { localStorage.setItem(dailyAdStorageKey(), String(count)); }
 function formatCooldown(ms) {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
   const h = Math.floor(totalSec / 3600);
@@ -891,6 +908,14 @@ function renderQuestion() {
     cb.addEventListener("change", () => list.querySelectorAll("input[type='checkbox']").forEach((el) => { if (el !== cb) el.checked = false; }));
     list.appendChild(label);
   });
+  const comicImg = document.getElementById("question-comic-img");
+  if (comicImg) {
+    comicImg.src = item.image || DEFAULT_COMIC_IMG;
+    comicImg.onerror = () => {
+      comicImg.onerror = null;
+      comicImg.src = DEFAULT_COMIC_IMG;
+    };
+  }
   document.getElementById("submit-answer-btn").textContent = state.index === MAFIA_SURVEY.length - 1 ? "Finish & Rank" : "Submit & Next";
 }
 function fadeToNext(cb) { const card = document.getElementById("survey-view"); card.classList.add("fade-out"); setTimeout(() => { cb(); card.classList.remove("fade-out"); }, 260); }
