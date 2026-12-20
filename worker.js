@@ -815,6 +815,13 @@ const HTML_PAGE = `<!DOCTYPE html>
     .top-stage-overlay { position:absolute; inset:0; background:rgba(3,7,18,0.62); display:none; flex-direction:column; padding:8px; gap:6px; z-index:10; }
     .top-stage-overlay.open { display:flex; }
 
+    /* Looping Fade-In Guide overlaid on top of comic-question.jpg */
+    .guide-loop-wrap { position:absolute; left:10px; right:10px; bottom:10px; z-index:5; pointer-events:none; display:flex; justify-content:center; transition:opacity 0.25s ease; }
+    .top-half-stage.panel-open .guide-loop-wrap { opacity:0; }
+    .guide-pill { max-width:94%; background:rgba(7,11,20,0.82); border:1.5px solid rgba(212,175,55,0.75); border-radius:10px; padding:7px 12px; font-size:11px; line-height:1.35; text-align:center; color:#f8fafc; box-shadow:0 6px 18px rgba(0,0,0,0.55); backdrop-filter:blur(4px); opacity:0; transform:translateY(6px); transition:opacity 0.65s ease, transform 0.65s ease; }
+    .guide-pill.show { opacity:1; transform:translateY(0); }
+    .guide-pill strong { color:var(--accent); }
+
     /* Bottom Half: Quota + Clan Board / Leaderboard / Ask / Watch Ad + Prize Banner */
     .bottom-half-dock { flex:0 0 auto; max-height:50%; width:100%; padding:10px 12px 12px; display:flex; flex-direction:column; justify-content:center; gap:8px; background:var(--bg); overflow:hidden; }
     .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:7px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:11px; text-align:center; }
@@ -867,9 +874,14 @@ const HTML_PAGE = `<!DOCTYPE html>
     </header>
 
     <main class="dashboard">
-      <!-- TOP HALF: comic-question.jpg fits full top half & shades dark when a panel opens inside it -->
+      <!-- TOP HALF: comic-question.jpg fits full top half & hosts looping fade-in guide + dark-shaded panels -->
       <section id="top-half-stage" class="top-half-stage">
         <img class="comic-stage-img" src="/api/question-image" alt="Mafia Comic Scene" draggable="false" />
+
+        <!-- Separate fade-in looping quick guide on top of comic-question.jpg -->
+        <div class="guide-loop-wrap">
+          <div id="guide-pill" class="guide-pill show">Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.</div>
+        </div>
 
         <!-- Clan Board Panel (opens in top half over shaded comic) -->
         <div id="clanboard-panel" class="top-stage-overlay">
@@ -939,6 +951,13 @@ const INDEX_JS = `const SPLASH_SEQUENCE = [
   { lang: "Bemba", text: "Mafia Pa Intaneti" },
   { lang: "English", text: "Mafia's Online" }
 ];
+const GUIDE_TIPS = [
+  "Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.",
+  "Tap <strong>🏆 Leaderboard</strong> to check top Capos &amp; #prize reward posts.",
+  "Tap <strong>❓ Ask Scenario</strong> after 6 ads to post a monthly question."
+];
+let guideIdx = 0;
+let guideTimer = null;
 const state = {
   username: "capo_guest",
   dailyAdsWatched: 0,
@@ -956,6 +975,20 @@ const state = {
 };
 let adsgramController = null;
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+function startGuideLoop() {
+  const pill = document.getElementById("guide-pill");
+  if (!pill || guideTimer) return;
+  pill.innerHTML = GUIDE_TIPS[guideIdx];
+  pill.classList.add("show");
+  guideTimer = setInterval(() => {
+    pill.classList.remove("show");
+    setTimeout(() => {
+      guideIdx = (guideIdx + 1) % GUIDE_TIPS.length;
+      pill.innerHTML = GUIDE_TIPS[guideIdx];
+      pill.classList.add("show");
+    }, 650);
+  }, 3800);
+}
 async function runSplashTypewriter() {
   const el = document.getElementById("splash-typewriter");
   const langEl = document.getElementById("splash-lang-tag");
@@ -1218,6 +1251,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   tg.ready();
   tg.expand();
   await Promise.all([loadSession(), runSplashTypewriter()]);
+  startGuideLoop();
   setInterval(syncUI, 1000);
   document.getElementById("app-root").style.display = "flex";
   document.getElementById("splash-screen").classList.add("splash-hidden");
