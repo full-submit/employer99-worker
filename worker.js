@@ -7,6 +7,11 @@ const AD_COOLDOWN_MS = 5 * 60 * 1000;
 const BETA_MEMBER_THRESHOLD = 5;
 const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+
 const DEFAULT_SPLASH_IMAGE =
   "https://raw.githubusercontent.com/full-submit/employer99.github.io/refs/heads/main/1797590674120.jpg";
 
@@ -34,182 +39,152 @@ const CHANNEL_PRIZE_FEED = [
 
 const NEWS_HEADLINES = [
   "NEW POST: #prize reward + post live in @whisperchannels — tap to view!",
+  "CALENDAR DROP: 8 monthly Mafia scenarios unlock each month inside Ask Scenario.",
   "UPDATE: Watch 6 ads to unlock 1 Mafia Scenario Post (Max 4 posts/day).",
   "BETA ONBOARDING: Prize Pool stays uncapped until 15 members join!",
-  "CLAN BOARD: Watch 1 ad to unlock reply points on peer questions.",
-  "SYNDICATE NEWS: Top-ranked monthly replies boost Leaderboard & Prize Pool!"
+  "CLAN BOARD: Watch 1 ad to unlock reply points on peer questions."
 ];
 
-const SCENARIO_CATALOG = [
-  {
-    id: "scn-01",
-    month: "January",
-    icon: "❄️",
-    scenario: "Midnight Docks",
-    question: "Rival crews test our frozen docks every midnight. What is your call?",
-    options: [
-      "Deploy silent snipers across every pier before dawn",
-      "Negotiate a temporary truce with dock union bosses",
-      "Send rookie runners to count their incoming crates",
-      "Ignore the noise and lock the warehouse gates"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-02",
-    month: "February",
-    icon: "📒",
-    scenario: "Ledger Audit",
-    question: "A trusted captain hides cash inside ledger books. How do you respond?",
-    options: [
-      "Audit every account quietly before confronting him alone",
-      "Freeze his family accounts and seize his cars",
-      "Ask another lieutenant to copy his missing pages",
-      "Wait until the monthly payroll meeting to ask"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-03",
-    month: "March",
-    icon: "📡",
-    scenario: "Wiretap Alert",
-    question: "Federal agents wiretap our downtown social club phone. First move?",
-    options: [
-      "Burn the burner lines and relocate leadership immediately",
-      "Feed false rumors about shipments to mislead them",
-      "Keep talking normally so suspicion stays low tonight",
-      "Shut down the club for a full week"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-04",
-    month: "April",
-    icon: "🚛",
-    scenario: "Border Convoy",
-    question: "Smuggled crates sit delayed at the northern border. Your order?",
-    options: [
-      "Bribe customs clerks to clear crates before sunset",
-      "Reroute trucks through mountain logging trails tonight",
-      "Send couriers ahead to pay off local police",
-      "Leave the shipment parked until fog clears"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-05",
-    month: "May",
-    icon: "🎰",
-    scenario: "Casino Skim",
-    question: "A pit boss skims chips from the high-roller lounge. How do you handle it?",
-    options: [
-      "Swap the pit crew and trace every missing chip",
-      "Bring him into the back office for a firm settlement",
-      "Plant an undercover dealer to film the next shift",
-      "Dock his tips and watch him closely next month"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-06",
-    month: "June",
-    icon: "🛥️",
-    scenario: "Harbor Customs",
-    question: "A patrol boat blocks our summer yacht drop off the coast. Next step?",
-    options: [
-      "Trigger a decoy flare south and slip cargo north",
-      "Drop waterproof crates at the buoy for midnight pickup",
-      "Have the captain invite inspectors aboard for dinner",
-      "Turn back to port and reschedule for tomorrow"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-07",
-    month: "July",
-    icon: "🔥",
-    scenario: "Warehouse Heat",
-    question: "A rival crew threatens to torch our east-side depot. What do you do?",
-    options: [
-      "Double armed guards and strike their depot first",
-      "Move inventory out overnight to safe garages",
-      "Pay off the neighborhood watch for early alerts",
-      "Close the shutters and wait out the threat"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-08",
-    month: "August",
-    icon: "🏛️",
-    scenario: "City Hall Vote",
-    question: "A councilman stalls our waterfront permit before the vote. Your move?",
-    options: [
-      "Leverage his old campaign debts to flip the vote",
-      "Donate to his rival to force a fast compromise",
-      "Send a sharp lawyer with revised zoning papers",
-      "Delay construction until the next election cycle"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-09",
-    month: "September",
-    icon: "🎓",
-    scenario: "Campus Recruits",
-    question: "Sharp college recruits want into the syndicate. How do you vet them?",
-    options: [
-      "Run a loyalty sting before trusting them with routes",
-      "Pair each rookie with a veteran capo for 30 days",
-      "Start them on harmless courier runs for cash",
-      "Turn them away until they prove themselves outside"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-10",
-    month: "October",
-    icon: "🎭",
-    scenario: "Masquerade Leak",
-    question: "Someone leaked the guest list for the autumn gala. Your response?",
-    options: [
-      "Feed each suspect a fake time to trap the mole",
-      "Switch venues last minute with coded invites",
-      "Hire extra bouncers to check every ID twice",
-      "Cancel the gala and send apologies out"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-11",
-    month: "November",
-    icon: "🌧️",
-    scenario: "Courtroom Witness",
-    question: "A key witness agrees to testify against a captain. What is the play?",
-    options: [
-      "Retain the best defense team to shred his timeline",
-      "Buy out his debt so he relocates out of state",
-      "Dig up his past records to weaken credibility",
-      "Prepare the captain for a short plea deal"
-    ],
-    image: "/api/question-image"
-  },
-  {
-    id: "scn-12",
-    month: "December",
-    icon: "🎄",
-    scenario: "Year-End Summit",
-    question: "All five families meet for the winter truce and split. Your stance?",
-    options: [
-      "Claim top territory backed by our highest score",
-      "Propose a balanced split to keep profits flowing",
-      "Form a quiet side pact with two smaller clans",
-      "Hold our current turf and avoid new risks"
-    ],
-    image: "/api/question-image"
-  }
+const MONTHLY_THEMES = [
+  { month: "January", icon: "❄️", list: [
+    ["Midnight Docks", "Rival crews test our frozen docks every midnight. What is your call?", ["Deploy silent snipers across every pier before dawn", "Negotiate a temporary truce with dock union bosses", "Send rookie runners to count their incoming crates", "Ignore the noise and lock the warehouse gates"]],
+    ["Icebreaker Convoy", "Supply barges are stalled behind harbor ice. Your move?", ["Hire private icebreakers to clear the main lane", "Unload cargo onto trucks at the outer pier", "Pay port authority to prioritize our vessels", "Wait for the morning thaw before moving"]],
+    ["Snowed-In Vault", "A blizzard traps our armored courier near the vault. Order?", ["Dispatch backup SUVs with trusted guards immediately", "Have him shelter inside our nearby social club", "Reroute the deposit through a local safe house", "Tell him to stay put until plows clear roads"]],
+    ["New Year Audit", "Old year books show a quiet leak in cash tips. Action?", ["Freeze payouts and audit every shift manager", "Interview bartenders separately before sunrise", "Compare register logs with door camera footage", "Reset the ledger and monitor next week closely"]],
+    ["Frosty Truce", "A rival underboss requests a winter coffee meeting. Reply?", ["Bring two quiet witnesses and pick a public diner", "Send a loyal capo in your place to listen", "Demand his proposal in writing first", "Decline politely and keep guards alert"]],
+    ["Frozen Wires", "Cold snaps knock out alley cameras behind the lounge. Step?", ["Post two rotating lookouts until repairs finish", "Install battery backup lights at every exit", "Close the back alley gate for the night", "Leave the lounge open with front staff only"]],
+    ["Winter Coats", "A new boutique front needs a reliable manager. Who gets it?", ["Promote a veteran bookkeeper with spotless loyalty", "Pair a sharp rookie with a senior supervisor", "Hire an outside manager under strict contract", "Run it yourself for the first thirty days"]],
+    ["January Tribute", "Smaller crews ask for lower winter dues during slow traffic. Call?", ["Offer a temporary cut tied to spring repayment", "Hold dues firm but extend the deadline a week", "Waive half in exchange for extra street info", "Refuse changes to keep all terms consistent"]]
+  ]},
+  { month: "February", icon: "📒", list: [
+    ["Ledger Audit", "A trusted captain hides cash inside ledger books. How do you respond?", ["Audit every account quietly before confronting him alone", "Freeze his family accounts and seize his cars", "Ask another lieutenant to copy his missing pages", "Wait until the monthly payroll meeting to ask"]],
+    ["Valentine Gala", "High rollers pack our private lounge on gala night. Priority?", ["Double discreet floor security near the VIP tables", "Limit entry strictly to verified invitees", "Add a second coat-check team for fast exits", "Keep normal staffing and lock the back office"]],
+    ["Red Envelope", "An anonymous note warns of a mole in accounting. Next move?", ["Set a fake number trap to trace who leaks it", "Restrict ledger access to two senior partners", "Quietly review phone logs of new clerks", "Toss the note unless a second clue appears"]],
+    ["Florist Front", "Our flower shop front gets a surprise city inspection. Order?", ["Present clean receipts and keep back doors shut", "Call our retained lawyer to oversee the visit", "Move ledger binders to the delivery van", "Close early for renovations tomorrow"]],
+    ["Courier Mix-Up", "Two sealed envelopes were swapped on route. Fix?", ["Intercept both couriers before delivery is made", "Verify contents by coded phone confirmation", "Send a trusted driver to retrieve the wrong bag", "Have recipients hold both until morning"]],
+    ["Heartbreak Leak", "A junior driver brags about routes at a bar. Action?", ["Reassign him to non-sensitive errands immediately", "Change next week's pickup schedule tonight", "Have a senior capo give him a stern warning", "Bench him for a week without pay"]],
+    ["Sweetheart Deal", "A supplier offers a steep discount for exclusive rights. Call?", ["Negotiate a trial month with exit terms", "Accept if quality matches our current stock", "Split orders so we keep backup suppliers", "Pass and stay with our proven vendor"]],
+    ["Leap Night Run", "Rain floods the main tunnel during a late pickup. Route?", ["Switch to the elevated highway detour right away", "Delay the pickup by two hours until drains clear", "Use smaller vans on side streets to blend in", "Cancel tonight and reschedule for dawn"]]
+  ]},
+  { month: "March", icon: "📡", list: [
+    ["Wiretap Alert", "Federal agents wiretap our downtown social club phone. First move?", ["Burn the burner lines and relocate leadership immediately", "Feed false rumors about shipments to mislead them", "Keep talking normally so suspicion stays low tonight", "Shut down the club for a full week"]],
+    ["Spring Cleaning", "Old receipts pile up in the back storage room. Order?", ["Shred expired records and digitize essentials", "Move archives to a climate-controlled locker", "Assign two clerks to sort by quarter", "Leave them boxed until tax season ends"]],
+    ["St. Patrick Parade", "Crowds block our main delivery avenue all afternoon. Plan?", ["Deliver before sunrise while streets are clear", "Use bicycle couriers for small envelopes", "Park staging vans two blocks outside the route", "Push deliveries to the following morning"]],
+    ["Green Light Deal", "A warehouse owner wants to sell fast below market. Move?", ["Run a title check and close quickly in cash", "Form a clean holding company for the deed", "Lease with an option to buy after 90 days", "Wait to see if another buyer pushes the price"]],
+    ["Static on Radio", "Our night-shift radios pick up unknown chatter. Response?", ["Switch all teams to backup encrypted channels", "Stop radio use and rely on timed check-ins", "Log the frequency and trace its range", "Ignore unless chatter mentions our streets"]],
+    ["March Madness", "Sportsbook volume triples in one weekend. Priority?", ["Cap single bets to protect house liquidity", "Add an extra clerk to verify payout slips", "Move surplus cash to the main vault hourly", "Keep standard limits and ride the rush"]],
+    ["Windy Pier", "Gale winds knock down a crate at the dockyard. Action?", ["Lock the yard and inventory every item inside", "Bring in extra crew to repack before morning", "Check camera angles for any passing witnesses", "Wait for winds to drop before moving crates"]],
+    ["Ides Warning", "A veteran advisor warns a rival plans a buyout. Reply?", ["Meet loyal stakeholders to lock down shares", "Audit our contracts for any loose clauses", "Prepare a counter-offer to stay ahead", "Keep working quietly and watch their moves"]]
+  ]},
+  { month: "April", icon: "🚛", list: [
+    ["Border Convoy", "Smuggled crates sit delayed at the northern border. Your order?", ["Bribe customs clerks to clear crates before sunset", "Reroute trucks through mountain logging trails tonight", "Send couriers ahead to pay off local police", "Leave the shipment parked until fog clears"]],
+    ["Tax Day Scrutiny", "Accountants flag an unusual spike in catering bills. Fix?", ["Reconcile every invoice with signed event logs", "Have outside counsel review the filing draft", "Shift non-urgent expenses to the next quarter", "File an extension for extra review time"]],
+    ["April Showers", "Heavy rain leaks into the basement storage room. Move?", ["Elevate all boxes onto steel pallets immediately", "Call a roofing crew for emergency patching", "Transfer sensitive files to the upstairs safe", "Place buckets and monitor overnight"]],
+    ["Spring Auction", "Rare vintage cars hit a private charity auction. Call?", ["Bid discreetly through a licensed broker", "Cap spending at appraised resale value", "Inspect service history before placing a bid", "Skip the auction and save cash reserves"]],
+    ["Fool's Rumor", "A prank message claims the club is under raid. Action?", ["Verify with two independent contacts before reacting", "Keep doors calm so patrons do not panic", "Trace which number originated the text", "Send a brief all-clear once confirmed"]],
+    ["Detour Signs", "Roadwork blocks the usual alley behind our garage. Plan?", ["Use the east side entrance after business hours", "Coordinate deliveries with smaller vans", "Temporarily stage inventory at the annex", "Wait a week until paving finishes"]],
+    ["Greenhouse Front", "Our botanical front gets an offer for local catering. Decision?", ["Accept on a trial basis to build clean revenue", "Price carefully to ensure strong margins", "Partner with a trusted chef for events", "Focus only on regular retail sales"]],
+    ["Easter Weekend", "Holiday travel leaves half our drivers out of town. Fix?", ["Pay overtime to two reliable standbys", "Consolidate Saturday routes into one early run", "Bring in a senior capo to cover dispatch", "Pause non-urgent runs until Tuesday"]]
+  ]},
+  { month: "May", icon: "🎰", list: [
+    ["Casino Skim", "A pit boss skims chips from the high-roller lounge. How do you handle it?", ["Swap the pit crew and trace every missing chip", "Bring him into the back office for a firm settlement", "Plant an undercover dealer to film the next shift", "Dock his tips and watch him closely next month"]],
+    ["VIP High Roller", "A visiting tycoon requests a private late-night table. Terms?", ["Verify funds first and assign senior dealers", "Set clear house limits before cards are dealt", "Reserve the soundproof suite with two hosts", "Offer standard floor VIP seating instead"]],
+    ["Derby Day Bets", "Horse race wagers flood our phones before post time. Action?", ["Lock lines five minutes early to avoid late leaks", "Balance books with partner houses automatically", "Assign a supervisor solely to approve big slips", "Cap payouts per ticket for the afternoon"]],
+    ["Mayday Glitch", "The lounge POS system freezes during peak dinner. Fix?", ["Switch to handwritten numbered receipts immediately", "Restart the backup router behind the bar", "Comp small drinks to keep guests relaxed", "Call tech support for an emergency visit"]],
+    ["Mother's Day Brunch", "Our restaurant front books solid for Sunday brunch. Priority?", ["Bring extra kitchen prep to avoid delays", "Reserve a quiet corner table for family elders", "Pre-set menus to speed table turnover", "Close walk-ins and honor reservations only"]],
+    ["Neon Sign Out", "Half our storefront neon flickers before a big night. Move?", ["Shut the sign off cleanly until repaired", "Hire an electrician for same-day ballast swap", "Add warm window spotlights for curb appeal", "Wait until Monday's routine maintenance"]],
+    ["Card Counter", "Floor cameras spot a guest counting cards flawlessly. Call?", ["Politely invite him to dine and skip blackjack", "Increase shoe shuffle frequency at that table", "Have the pit boss watch quietly for patterns", "Lower the table maximum until he leaves"]],
+    ["Rooftop Expansion", "A landlord offers the rooftop deck above our club. Plan?", ["Draft a long-term lease with noise permits", "Test structural weight before adding seating", "Open it weekends only as a cigar lounge", "Pass and keep focus on the main floor"]]
+  ]},
+  { month: "June", icon: "🛥️", list: [
+    ["Harbor Customs", "A patrol boat blocks our summer yacht drop off the coast. Next step?", ["Trigger a decoy flare south and slip cargo north", "Drop waterproof crates at the buoy for midnight pickup", "Have the captain invite inspectors aboard for dinner", "Turn back to port and reschedule for tomorrow"]],
+    ["Summer Regatta", "Hundreds of boats crowd the bay during race week. Strategy?", ["Schedule our tender runs strictly after midnight", "Rent a discreet slip at the quiet south marina", "Use standard fishing gear as plain cover", "Hold coastal runs until Monday morning"]],
+    ["Marina Fees", "The harbormaster raises slip fees by twenty percent. Call?", ["Lock a two-year rate at a modest compromise", "Move smaller boats to our private boathouse", "Audit our dock usage to drop unused slips", "Pay the increase to avoid friction"]],
+    ["Sunset Charter", "An investor wants to charter our flagship yacht. Move?", ["Collect a full deposit with strict crew rules", "Assign only veteran deckhands for the trip", "Restrict access to the lower cabin office", "Politely decline private charters this season"]],
+    ["Beacon Outage", "A dockside navigation light fails in heavy fog. Action?", ["Suspend incoming boats until visibility improves", "Use handheld marine spotlights to guide docking", "Radio the harbor office to log the outage", "Divert the vessel to the lit west pier"]],
+    ["Ice Supply", "Our marina cooler breaks before a holiday weekend. Fix?", ["Order emergency ice trucks from inland depots", "Shift perishables to the restaurant walk-in", "Bring in a portable generator cooler unit", "Limit cold bar service for one evening"]],
+    ["Drone Sighting", "A hobby drone hovers over our private dockyard. Response?", ["Cover open crates and move meetings indoors", "Note the launch direction and alert security", "Keep crews calm with no sudden commotion", "Wait to see if it leaves on its own"]],
+    ["Solstice Meeting", "Capos gather on the coast for mid-year reviews. Format?", ["Hold a short, focused summit with written goals", "Review monthly scores and adjust quotas", "Seat rivals separately to keep discussions smooth", "Move the meeting online to skip travel"]]
+  ]},
+  { month: "July", icon: "🔥", list: [
+    ["Warehouse Heat", "A rival crew threatens to torch our east-side depot. What do you do?", ["Double armed guards and strike their depot first", "Move inventory out overnight to safe garages", "Pay off the neighborhood watch for early alerts", "Close the shutters and wait out the threat"]],
+    ["Fireworks Cover", "Holiday fireworks drown out street noise all night. Move?", ["Run discreet maintenance shifts inside the depot", "Keep guards posted on rooftops watching alleys", "Secure all flammables away from open vents", "Close early so staff enjoy the holiday"]],
+    ["Power Brownout", "Heatwaves strain the city grid near our cold storage. Action?", ["Fire up backup diesel generators before temps rise", "Keep freezer doors sealed to retain cold air", "Shift sensitive stock to our north facility", "Monitor gauges hourly until power stabilizes"]],
+    ["Block Party", "A neighborhood festival brings crowds past our front. Call?", ["Sponsor free water booths to earn local goodwill", "Keep side doors locked and staffed quietly", "Move delivery vans to the rear lot early", "Close the office window blinds for privacy"]],
+    ["Fake Permit", "A contractor shows up with a suspicious city notice. Response?", ["Call city hall directly to verify the paper", "Keep him outside the gate until confirmed", "Photograph the document for our legal team", "Reschedule work after written confirmation"]],
+    ["Mid-Summer Dip", "Lounge traffic slows while regulars travel abroad. Plan?", ["Host themed live-jazz nights to draw locals", "Run a quiet renovation on slow weekdays", "Offer loyalty perks for returning members", "Trim weekday hours to cut overhead"]],
+    ["Cooling Failure", "The VIP suite AC quits during a crucial meeting. Fix?", ["Move the meeting to the chilled cellar room", "Bring portable spot coolers in within minutes", "Open upper transom vents and serve iced drinks", "Reschedule the talk for tomorrow morning"]],
+    ["July Payroll", "A bank holiday delays direct deposits by one day. Action?", ["Advance cash envelopes to key staff on time", "Notify all managers early to prevent rumors", "Verify wire cutoffs with our bank liaison", "Process payouts first thing the next morning"]]
+  ]},
+  { month: "August", icon: "🏛️", list: [
+    ["City Hall Vote", "A councilman stalls our waterfront permit before the vote. Your move?", ["Leverage his old campaign debts to flip the vote", "Donate to his rival to force a fast compromise", "Send a sharp lawyer with revised zoning papers", "Delay construction until the next election cycle"]],
+    ["Zoning Hearing", "Local residents protest our late-night lounge hours. Response?", ["Offer soundproofing upgrades and early patio close", "Present petitions from supportive local businesses", "Have counsel propose a 90-day trial permit", "Shorten weekend hours temporarily"]],
+    ["Campaign Dinner", "A rising candidate invites our front to buy a table. Call?", ["Attend politely with strict legal compliance", "Send a junior representative to listen quietly", "Donate a modest, public amount only", "Skip the dinner to stay low profile"]],
+    ["Press Inquiry", "A young reporter asks about our real estate holdings. Reply?", ["Refer all questions to our corporate spokesperson", "Issue a brief, factual statement on local jobs", "Review public filings to ensure everything matches", "Decline comment and keep records clean"]],
+    ["Inspection Surprise", "Health inspectors arrive early at our flagship diner. Move?", ["Walk them through spotless prep stations calmly", "Fix minor checklist items on the spot", "Call the head chef to verify temp logs", "Log every note for immediate follow-up"]],
+    ["August Heat", "Asphalt softens behind the heavy truck loading bay. Action?", ["Lay steel plates to spread axle weight evenly", "Shift heavy deliveries to cooler dawn hours", "Use lighter box trucks for a week", "Schedule resurfacing for early autumn"]],
+    ["Backroom Bid", "Two rival contractors bid for our lobby remodel. Choice?", ["Split the job with clear milestone penalties", "Pick the proven crew with solid references", "Check bonding and insurance certificates first", "Hold the bid until next quarter"]],
+    ["End-of-Summer Run", "Tourism peaks for the final August weekend. Priority?", ["Staff extra hosts to manage long waitlists", "Keep reserve cash stocked for busy tills", "Schedule morning restocks before 8 AM", "Run normal shifts with tight oversight"]]
+  ]},
+  { month: "September", icon: "🎓", list: [
+    ["Campus Recruits", "Sharp college recruits want into the syndicate. How do you vet them?", ["Run a loyalty sting before trusting them with routes", "Pair each rookie with a veteran capo for 30 days", "Start them on harmless courier runs for cash", "Turn them away until they prove themselves outside"]],
+    ["Dormitory Tip", "A student clerk spots a rival bookie on campus. Action?", ["Verify the scale before making any move", "Offer local services with better reliability", "Keep our name out of campus disputes", "Ignore unless it cuts into core volume"]],
+    ["Alumni Mixer", "Old college ties open doors to a banking firm. Plan?", ["Build a legitimate advisory relationship slowly", "Host a discreet dinner to explore joint deals", "Keep business talk strictly separated from club ops", "Send a thank-you note and stay in touch"]],
+    ["Semester Rush", "Print shop front orders double for fall term. Move?", ["Hire two seasonal temps on clean contracts", "Run presses on an extended evening shift", "Order bulk paper early to beat shortages", "Cap rush jobs to protect quality"]],
+    ["Lab Intern", "A tech-savvy intern offers to upgrade our spreadsheets. Call?", ["Test skills on dummy data with zero real names", "Have senior staff audit every formula created", "Hire on a short freelance basis only", "Keep existing offline ledger systems"]],
+    ["Library Meet", "An informant asks to meet inside the old library. Reply?", ["Arrive early to check both exits calmly", "Keep the conversation brief and low voice", "Leave phones inside the car outside", "Suggest a busier café instead"]],
+    ["Homecoming Game", "Football weekend packs every downtown bar. Strategy?", ["Set cover charges early to keep the crowd upscale", "Stock top-shelf inventory twice as deep", "Add door staff to check IDs carefully", "Close private rooms for regular VIPs only"]],
+    ["Autumn Prep", "Cooler weather returns for outdoor patio nights. Action?", ["Install propane heaters and wool blankets", "Update the menu with warm seasonal dishes", "Book acoustic trios for Friday evenings", "Close patio seating after October first"]]
+  ]},
+  { month: "October", icon: "🎭", list: [
+    ["Masquerade Leak", "Someone leaked the guest list for the autumn gala. Your response?", ["Feed each suspect a fake time to trap the mole", "Switch venues last minute with coded invites", "Hire extra bouncers to check every ID twice", "Cancel the gala and send apologies out"]],
+    ["Costume Entry", "Guests arrive in full masks at the club door. Rule?", ["Require quick ID check at a private side desk", "Issue stamped wristbands after verification", "Station discreet guards inside every hall", "Keep masks optional outside the main ballroom"]],
+    ["Foggy Alley", "Thick October fog blinds exterior security cameras. Move?", ["Switch to thermal lights and foot patrols", "Lock all secondary doors from inside", "Require coded knocks for late deliveries", "Post a lookout by the front awning"]],
+    ["Harvest Gala", "A rival don sends an expensive vintage crate. Call?", ["Have staff inspect seals before opening", "Thank him politely and keep it unopened", "Display it in the lounge with zero fanfare", "Return it with a courteous note"]],
+    ["Pumpkin Front", "Our seasonal market stand pulls huge cash flow. Plan?", ["Deposit daily takings on varied schedules", "Use clean receipts to track every crate", "Offer leftover produce to local shelters", "Keep it open through early November"]],
+    ["Blackout Prank", "Breakers trip right before midnight during the party. Fix?", ["Switch emergency glow strips on within seconds", "Guards hold exits calmly until lights return", "Reset the main panel with a flashlight", "Comp the next round to keep spirits high"]],
+    ["Ghost Account", "An old vendor invoice keeps billing automatically. Action?", ["Freeze autopay and audit the last six months", "Demand signed proof of every delivery", "Close the account and open a fresh one", "Flag the bank to monitor for repeats"]],
+    ["Late-Night Audit", "Halloween weekend leaves registers packed with cash. Step?", ["Count twice with two senior witnesses", "Secure deposits in the timed floor safe", "Cross-check bar tabs with inventory logs", "Leave small float cash for morning open"]]
+  ]},
+  { month: "November", icon: "🌧️", list: [
+    ["Courtroom Witness", "A key witness agrees to testify against a captain. What is the play?", ["Retain the best defense team to shred his timeline", "Buy out his debt so he relocates out of state", "Dig up his past records to weaken credibility", "Prepare the captain for a short plea deal"]],
+    ["Jury Pool", "Lawyers prep opening statements before the trial. Priority?", ["Focus strictly on weak physical evidence", "Organize clean character references early", "Keep media coverage calm and factual", "File motions to exclude hearsay notes"]],
+    ["Rainy Surveillance", "A parked sedan sits outside our diner all afternoon. Move?", ["Have staff note the plate calmly without staring", "Use rear exits for regular office errands", "Keep conversations inside strictly benign", "Ask a local beat cop to check it out"]],
+    ["Thanksgiving Feast", "Family elders gather for the annual club dinner. Rule?", ["Ban business talk until after dessert", "Assign trusted hosts to serve every table", "Seat old rivals on opposite ends warmly", "Close to the public for the entire evening"]],
+    ["November Chill", "Boiler pressure drops inside the main building. Fix?", ["Call our licensed plumber for same-day service", "Bleed upper radiators to restore steady heat", "Run backup electric heaters in the office", "Schedule a full furnace replacement next spring"]],
+    ["Black Friday Rush", "Downtown crowds jam our storefront retail front. Plan?", ["Queue guests neatly outside with hot cider", "Keep high-value items locked behind glass", "Add two cashiers to prevent bottlenecks", "Close early once daily targets hit"]],
+    ["Sealed Brief", "Our attorney delivers a thick red-tabbed folder. Action?", ["Read it alone inside the locked back office", "Highlight key dates for every partner", "Store the original in the fireproof vault", "Destroy all loose scratch notes after"]],
+    ["Year-End Forecast", "Treasurers project a strong finish to the year. Call?", ["Reinvest half into clean property fronts", "Set aside a healthy winter emergency reserve", "Reward loyal capos with performance bonuses", "Keep cash liquid until January clears"]]
+  ]},
+  { month: "December", icon: "🎄", list: [
+    ["Year-End Summit", "All five families meet for the winter truce and split. Your stance?", ["Claim top territory backed by our highest score", "Propose a balanced split to keep profits flowing", "Form a quiet side pact with two smaller clans", "Hold our current turf and avoid new risks"]],
+    ["Holiday Bonuses", "Staff await end-of-year envelopes at the club. Policy?", ["Scale payouts fairly by loyalty and score", "Deliver top envelopes personally with thanks", "Pair cash bonuses with extra paid days off", "Keep amounts flat to preserve cash reserves"]],
+    ["Charity Toy Drive", "Neighborhood kids line up at our community hall. Move?", ["Sponsor full gift bags and hot cocoa anonymously", "Invite local press to spotlight the front", "Have younger recruits help organize boxes", "Double the budget from lounge profits"]],
+    ["Snowed-In Airport", "A visiting partner's flight cancels in a blizzard. Action?", ["Book a suite and private car for the night", "Move our summit dinner to tomorrow evening", "Arrange a secure video briefing instead", "Send courier copies of the final agreement"]],
+    ["New Year's Eve", "Champagne tables sell out a week before midnight. Plan?", ["Double floor security and check every coat", "Lock the safe before the countdown starts", "Stage backup cabs outside the main awning", "Raise door prices to keep the crowd elite"]],
+    ["Winter Ledger", "Final yearly numbers lock on December 31st. Order?", ["Verify every monthly total with two auditors", "Archive signed books inside the offsite vault", "Publish top clan scores on the leaderboard", "Reset weekly tries for January launch"]],
+    ["Gift Baskets", "Vendors send wine crates to every office door. Rule?", ["Log every gift and share evenly with staff", "Send crisp thank-you cards to key partners", "Keep personal favors strictly off the books", "Donate extras to the local food pantry"]],
+    ["Midnight Toast", "One minute remains before the new year begins. Speech?", ["Honor loyalty, discipline, and next year's goals", "Keep it short and raise a glass to the crew", "Announce January's fresh scenario calendar", "Thank the beta members who built the clan"]]
+  ]}
 ];
+
+const SCENARIO_CATALOG = [];
+MONTHLY_THEMES.forEach((mObj, mIdx) => {
+  const mm = String(mIdx + 1).padStart(2, "0");
+  mObj.list.forEach((item, sIdx) => {
+    const nn = String(sIdx + 1).padStart(2, "0");
+    SCENARIO_CATALOG.push({
+      id: `scn-${mm}-${nn}`,
+      month: mObj.month,
+      monthIndex: mIdx,
+      icon: mObj.icon,
+      scenario: item[0],
+      question: item[1],
+      options: item[2],
+      image: "/api/question-image"
+    });
+  });
+});
 
 const REPLIES_BY_SCENARIO = Object.fromEntries(
   SCENARIO_CATALOG.map((s) => [
@@ -243,15 +218,17 @@ const SEED_MEMBERS = [
 ];
 
 const MEMORY_MEMBERS = new Map(SEED_MEMBERS.map((m) => [m.username, structuredClone(m)]));
+const currentNowMonthIdx = new Date().getMonth();
+const seedScenario = SCENARIO_CATALOG.find((s) => s.monthIndex === currentNowMonthIdx) || SCENARIO_CATALOG[0];
 const MEMORY_POSTS = [
   {
     id: "post-seed-01",
     author: "don_vance",
-    scenarioId: "scn-01",
-    month: "January",
-    icon: "❄️",
-    scenario: "Midnight Docks",
-    text: "Rival crews test our frozen docks every midnight. What is your call?",
+    scenarioId: seedScenario.id,
+    month: seedScenario.month,
+    icon: seedScenario.icon,
+    scenario: seedScenario.scenario,
+    text: seedScenario.question,
     createdAt: Date.now(),
     replies: []
   }
@@ -270,6 +247,11 @@ function currentMonthKey(now = new Date()) {
 
 function currentDayKey(now = new Date()) {
   return now.toISOString().slice(0, 10);
+}
+
+function getActiveMonthInfo(now = new Date()) {
+  const monthIndex = now.getMonth();
+  return { monthIndex, monthName: MONTH_NAMES[monthIndex] };
 }
 
 function normalizePath(pathname) {
@@ -515,6 +497,7 @@ export default {
     const maxDailyAds = getMaxDailyAds(env);
     const cooldownMs = getCooldownMs(env);
     const adsgramDebug = isDebugEnabled(env);
+    const activeMonth = getActiveMonthInfo();
 
     if (path === "/" || path === "/index.html") {
       return new Response(HTML_PAGE, {
@@ -548,6 +531,8 @@ export default {
         adsPerPost: ADS_PER_POST,
         maxDailyPosts: MAX_DAILY_POSTS,
         cooldownMs,
+        activeMonth: activeMonth.monthName,
+        activeMonthIndex: activeMonth.monthIndex,
         stageStatus,
         channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl })),
         newsHeadlines: NEWS_HEADLINES
@@ -575,6 +560,7 @@ export default {
       const posts = await loadAllPosts(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       const channelUrl = (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL;
+      const monthScenarios = SCENARIO_CATALOG.filter((s) => s.monthIndex === activeMonth.monthIndex);
       return Response.json({
         username,
         dailyAdsWatched: member.dailyAdsWatched,
@@ -582,8 +568,10 @@ export default {
         quota: getPostQuota(member),
         points: member.points,
         nextAdAt: member.lastAdAt ? member.lastAdAt + cooldownMs : 0,
+        activeMonth: activeMonth.monthName,
+        activeMonthIndex: activeMonth.monthIndex,
         posts,
-        scenarios: SCENARIO_CATALOG,
+        scenarios: monthScenarios,
         repliesByScenario: REPLIES_BY_SCENARIO,
         leaders: buildLeaders(membersMap),
         stageStatus,
@@ -604,9 +592,14 @@ export default {
         );
       }
       const body = await request.json().catch(() => ({}));
-      const scenario = SCENARIO_CATALOG.find((s) => s.id === body.scenarioId);
+      const scenario = SCENARIO_CATALOG.find(
+        (s) => s.id === body.scenarioId && s.monthIndex === activeMonth.monthIndex
+      );
       if (!scenario) {
-        return Response.json({ ok: false, error: "Invalid scenarioId" }, { status: 400 });
+        return Response.json(
+          { ok: false, error: `Only ${activeMonth.monthName} scenarios can be posted this month.` },
+          { status: 400 }
+        );
       }
       const posts = await loadAllPosts(env);
       const post = {
@@ -787,49 +780,37 @@ const HTML_PAGE = `<!DOCTYPE html>
     .loading-track { width:220px; max-width:80vw; height:8px; margin-top:16px; border-radius:999px; background:rgba(255,255,255,0.18); border:1px solid rgba(212,175,55,0.4); overflow:hidden; }
     .loading-fill { width:0%; height:100%; border-radius:999px; background:linear-gradient(90deg, #b88a1c, #f6d365, #d4af37); transition:width 0.15s linear; }
     #app-root { display:none; height:100dvh; flex-direction:column; overflow:hidden; }
-
-    /* Animated Digital News Ticker Header */
     .news-ticker-bar { flex-shrink:0; display:flex; align-items:center; gap:8px; padding:5px 10px; background:#030812; border-bottom:1px solid rgba(34,255,136,0.4); text-decoration:none; overflow:hidden; }
     .news-badge { flex-shrink:0; background:#ef4444; color:#fff; font-size:9px; font-weight:800; letter-spacing:0.08em; padding:2px 6px; border-radius:4px; animation:newsPulse 1.4s infinite; }
     @keyframes newsPulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
     .ticker-window { flex:1; min-width:0; overflow:hidden; white-space:nowrap; }
     .ticker-track { display:inline-block; padding-left:100%; font-family:"Courier New", ui-monospace, SFMono-Regular, monospace; font-size:11px; font-weight:700; color:var(--led); letter-spacing:0.04em; text-shadow:0 0 8px rgba(34,255,136,0.65); animation:tickerScroll 26s linear infinite; }
     @keyframes tickerScroll { 0% { transform:translateX(0); } 100% { transform:translateX(-100%); } }
-
-    /* Mafia's Online Title Bar below News Header */
     .brand-title-bar { flex-shrink:0; text-align:center; padding:5px 10px 3px; background:rgba(7,11,20,0.96); border-bottom:1px solid rgba(212,175,55,0.22); }
     .brand-title { margin:0; font-size:18px; font-weight:900; letter-spacing:0.08em; text-transform:uppercase; color:var(--accent); text-shadow:0 2px 10px rgba(212,175,55,0.35); }
-
     .top-header { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 10px; background:rgba(16,24,39,0.96); border-bottom:1px solid var(--border); }
     .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:11px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:4px; }
     .btn:disabled { opacity:0.5; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
-
-    /* Split Screen: Top Half Comic Stage + Bottom Half Clan/Leaderboard Controls */
     .dashboard { flex:1; min-height:0; width:100%; max-width:520px; margin:0 auto; display:flex; flex-direction:column; overflow:hidden; }
-
-    /* Top Half: comic-question.jpg fits edge-to-edge + hosts dark-shaded panels when open */
     .top-half-stage { position:relative; flex:1 1 50%; min-height:0; width:100%; overflow:hidden; background:#090e1a; border-bottom:2px solid var(--accent); }
     .comic-stage-img { width:100%; height:100%; object-fit:cover; object-position:center top; display:block; transition:filter 0.25s ease, transform 0.25s ease; }
     .top-half-stage.panel-open .comic-stage-img { filter:brightness(0.28) blur(1px); transform:scale(1.02); }
     .top-stage-overlay { position:absolute; inset:0; background:rgba(3,7,18,0.62); display:none; flex-direction:column; padding:8px; gap:6px; z-index:10; }
     .top-stage-overlay.open { display:flex; }
-
-    /* Looping Fade-In Guide overlaid on top of comic-question.jpg */
     .guide-loop-wrap { position:absolute; left:10px; right:10px; bottom:10px; z-index:5; pointer-events:none; display:flex; justify-content:center; transition:opacity 0.25s ease; }
     .top-half-stage.panel-open .guide-loop-wrap { opacity:0; }
-    .guide-pill { max-width:94%; background:rgba(7,11,20,0.82); border:1.5px solid rgba(212,175,55,0.75); border-radius:10px; padding:7px 12px; font-size:11px; line-height:1.35; text-align:center; color:#f8fafc; box-shadow:0 6px 18px rgba(0,0,0,0.55); backdrop-filter:blur(4px); opacity:0; transform:translateY(6px); transition:opacity 0.65s ease, transform 0.65s ease; }
-    .guide-pill.show { opacity:1; transform:translateY(0); }
+    .guide-pill { max-width:94%; background:rgba(7,11,20,0.84); border:1.5px solid rgba(212,175,55,0.75); border-radius:10px; padding:7px 12px; font-size:11px; line-height:1.35; text-align:center; color:#f8fafc; box-shadow:0 6px 18px rgba(0,0,0,0.55); backdrop-filter:blur(4px); overflow:hidden; clip-path:inset(0 0 100% 0); opacity:0; transform:translateY(6px); transition:clip-path 0.55s cubic-bezier(0.22,1,0.36,1), opacity 0.5s ease, transform 0.5s ease; }
+    .guide-pill.blinds-down { clip-path:inset(0 0 0 0); opacity:1; transform:translateY(0); }
+    .guide-pill.show { clip-path:inset(0 0 0 0); opacity:1; transform:translateY(0); }
+    .guide-pill.fade-out { clip-path:inset(0 0 0 0); opacity:0; transform:translateY(-4px); }
     .guide-pill strong { color:var(--accent); }
-
-    /* Bottom Half: Quota + Clan Board / Leaderboard / Ask / Watch Ad + Prize Banner */
     .bottom-half-dock { flex:0 0 auto; max-height:50%; width:100%; padding:10px 12px 12px; display:flex; flex-direction:column; justify-content:center; gap:8px; background:var(--bg); overflow:hidden; }
     .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:7px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:11px; text-align:center; }
     .action-grid { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:7px; }
     .action-grid .btn { padding:11px 10px; font-size:12px; border-radius:10px; }
     .action-grid .btn.active-tab { border-color:var(--accent); box-shadow:0 0 0 1px rgba(212,175,55,0.45); }
     .prize-banner { width:100%; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); border-radius:10px; padding:7px 10px; font-size:11px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:8px; }
-
     .panel-title { position:relative; z-index:2; flex-shrink:0; font-size:12px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; background:rgba(10,16,30,0.88); padding:6px 8px; border-radius:8px; border:1px solid rgba(212,175,55,0.4); }
     .panel-scroll { position:relative; z-index:2; flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; -webkit-overflow-scrolling:touch; }
     .post-card { background:rgba(16,24,39,0.88); border:1px solid rgba(255,255,255,0.22); border-radius:9px; padding:8px; font-size:11px; backdrop-filter:blur(3px); }
@@ -852,19 +833,15 @@ const HTML_PAGE = `<!DOCTYPE html>
     <p id="browser-telegram-notice" style="display:none;margin-top:12px;font-size:12px;color:#e2e8f0;"></p>
   </div>
   <div id="app-root">
-    <!-- Animated Digital News Header -->
     <a id="news-ticker-link" class="news-ticker-bar" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
       <span class="news-badge">LIVE</span>
       <div class="ticker-window">
         <span id="news-ticker-text" class="ticker-track">NEW POST: #prize reward + post live in @whisperchannels — tap to view!</span>
       </div>
     </a>
-
-    <!-- Title below News Header -->
     <div class="brand-title-bar">
       <h1 class="brand-title">Mafia's Online</h1>
     </div>
-
     <header class="top-header">
       <div style="display:flex;gap:6px;align-items:center;">
         <a id="channel-link" class="btn" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">#prize Channel</a>
@@ -872,18 +849,12 @@ const HTML_PAGE = `<!DOCTYPE html>
       </div>
       <strong id="member-progress" style="font-size:10px;color:var(--muted);">1/15 to Pool</strong>
     </header>
-
     <main class="dashboard">
-      <!-- TOP HALF: comic-question.jpg fits full top half & hosts looping fade-in guide + dark-shaded panels -->
       <section id="top-half-stage" class="top-half-stage">
         <img class="comic-stage-img" src="/api/question-image" alt="Mafia Comic Scene" draggable="false" />
-
-        <!-- Separate fade-in looping quick guide on top of comic-question.jpg -->
         <div class="guide-loop-wrap">
-          <div id="guide-pill" class="guide-pill show">Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.</div>
+          <div id="guide-pill" class="guide-pill blinds-down">Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.</div>
         </div>
-
-        <!-- Clan Board Panel (opens in top half over shaded comic) -->
         <div id="clanboard-panel" class="top-stage-overlay">
           <div class="panel-title">
             <span>🛡️ Clan Board</span>
@@ -891,8 +862,6 @@ const HTML_PAGE = `<!DOCTYPE html>
           </div>
           <div id="feed-view" class="panel-scroll"></div>
         </div>
-
-        <!-- Leaderboard Panel (opens in top half over shaded comic) -->
         <div id="leaderboard-panel" class="top-stage-overlay">
           <div class="panel-title">
             <span>🏆 Leaderboard &amp; #prize</span>
@@ -904,18 +873,14 @@ const HTML_PAGE = `<!DOCTYPE html>
             <div id="channel-prizes-view" style="display:flex;flex-direction:column;gap:5px;"></div>
           </div>
         </div>
-
-        <!-- Ask Scenario Panel (opens in top half over shaded comic) -->
         <div id="ask-panel" class="top-stage-overlay">
           <div class="panel-title">
-            <span>❓ Pick Monthly Scenario</span>
+            <span id="ask-panel-title">❓ Monthly Scenarios (8)</span>
             <button id="close-ask-btn" class="btn" type="button">Close</button>
           </div>
           <div id="scenario-list" class="panel-scroll"></div>
         </div>
       </section>
-
-      <!-- BOTTOM HALF: Clan Board / Leaderboard / Ask / Watch Ad Controls -->
       <section class="bottom-half-dock">
         <div class="quota-bar">
           <span id="ads-stat">Ads: 0/24</span>
@@ -935,7 +900,6 @@ const HTML_PAGE = `<!DOCTYPE html>
       </section>
     </main>
   </div>
-
   <script type="module">
     import { applySplashBackground } from "./SplashBackgroundFile.js";
     applySplashBackground("splash-screen");
@@ -954,14 +918,16 @@ const INDEX_JS = `const SPLASH_SEQUENCE = [
 const GUIDE_TIPS = [
   "Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.",
   "Tap <strong>🏆 Leaderboard</strong> to check top Capos &amp; #prize reward posts.",
-  "Tap <strong>❓ Ask Scenario</strong> after 6 ads to post a monthly question."
+  "Tap <strong>❓ Ask Scenario</strong> to post one of this month's 8 scenarios."
 ];
 let guideIdx = 0;
 let guideTimer = null;
+let guideFadeTimer = null;
 const state = {
   username: "capo_guest",
   dailyAdsWatched: 0,
   maxDailyAds: 24,
+  activeMonth: "January",
   quota: { postsEarned: 0, postsUsed: 0, postsRemaining: 0, maxDailyPosts: 4, replyCredits: 0 },
   scenarios: [],
   repliesByScenario: {},
@@ -975,19 +941,29 @@ const state = {
 };
 let adsgramController = null;
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-function startGuideLoop() {
+function playBlindsThenFadeLoop(resetIndex = false) {
   const pill = document.getElementById("guide-pill");
-  if (!pill || guideTimer) return;
-  pill.innerHTML = GUIDE_TIPS[guideIdx];
-  pill.classList.add("show");
+  if (!pill) return;
+  if (guideTimer) { clearInterval(guideTimer); guideTimer = null; }
+  if (guideFadeTimer) { clearTimeout(guideFadeTimer); guideFadeTimer = null; }
+  if (resetIndex) guideIdx = 0;
+
+  const showBlinds = () => {
+    pill.innerHTML = GUIDE_TIPS[guideIdx];
+    pill.classList.remove("show", "fade-out", "blinds-down");
+    void pill.offsetWidth;
+    pill.classList.add("blinds-down");
+    guideFadeTimer = setTimeout(() => {
+      pill.classList.remove("blinds-down");
+      pill.classList.add("fade-out");
+    }, 2200);
+  };
+
+  showBlinds();
   guideTimer = setInterval(() => {
-    pill.classList.remove("show");
-    setTimeout(() => {
-      guideIdx = (guideIdx + 1) % GUIDE_TIPS.length;
-      pill.innerHTML = GUIDE_TIPS[guideIdx];
-      pill.classList.add("show");
-    }, 650);
-  }, 3800);
+    guideIdx = (guideIdx + 1) % GUIDE_TIPS.length;
+    showBlinds();
+  }, 3400);
 }
 async function runSplashTypewriter() {
   const el = document.getElementById("splash-typewriter");
@@ -1024,21 +1000,21 @@ function renderNewsTicker() {
   ticker.textContent = items.join("   ///   ");
 }
 function syncUI() {
-  document.getElementById("ads-stat").textContent = \`Ads: \${state.dailyAdsWatched}/\${state.maxDailyAds}\`;
-  document.getElementById("posts-stat").textContent = \`Posts: \${state.quota.postsUsed}/\${state.quota.maxDailyPosts} (\${state.quota.postsRemaining})\`;
-  document.getElementById("reply-credit-stat").textContent = \`Reply Ads: \${state.quota.replyCredits || 0}\`;
+  document.getElementById("ads-stat").textContent = `Ads: ${state.dailyAdsWatched}/${state.maxDailyAds}`;
+  document.getElementById("posts-stat").textContent = `Posts: ${state.quota.postsUsed}/${state.quota.maxDailyPosts} (${state.quota.postsRemaining})`;
+  document.getElementById("reply-credit-stat").textContent = `Reply Ads: ${state.quota.replyCredits || 0}`;
   const st = state.stageStatus || {};
   document.getElementById("stage-badge").textContent = st.prizePoolActive ? "Prize Pool Live" : "Beta Onboarding";
   document.getElementById("member-progress").textContent = st.prizePoolActive
-    ? \`\${st.memberCount} Members • Live\`
-    : \`\${st.memberCount}/\${st.prizePoolThreshold} to Pool\`;
+    ? `${st.memberCount} Members • Live`
+    : `${st.memberCount}/${st.prizePoolThreshold} to Pool`;
   const adBtn = document.getElementById("watch-ad-btn");
   const remMs = Math.max(0, state.nextAdAt - Date.now());
   adBtn.disabled = state.dailyAdsWatched >= state.maxDailyAds || remMs > 0;
   if (remMs > 0) {
     const mins = Math.floor(remMs / 60000);
     const secs = Math.floor((remMs % 60000) / 1000);
-    adBtn.textContent = \`Next \${mins}:\${String(secs).padStart(2, "0")}\`;
+    adBtn.textContent = `Next ${mins}:${String(secs).padStart(2, "0")}`;
   } else {
     adBtn.textContent = "▶ Watch Ad";
   }
@@ -1046,25 +1022,29 @@ function syncUI() {
 function renderLeaders() {
   const el = document.getElementById("leaders-view");
   el.innerHTML = (state.leaders || []).map((r, i) =>
-    \`<div class="leader-row"><span>#\${i + 1} @\${r.username}</span><strong>\${r.points} pts</strong></div>\`
+    `<div class="leader-row"><span>#${i + 1} @${r.username}</span><strong>${r.points} pts</strong></div>`
   ).join("");
 }
 function renderChannelPrizes() {
   const el = document.getElementById("channel-prizes-view");
   el.innerHTML = (state.channelPrizes || []).map((p) =>
-    \`<a class="prize-link" href="\${p.url}" target="_blank" rel="noopener noreferrer">
-      <div style="font-weight:700;color:var(--accent);">\${p.tag} — \${p.title}</div>
-      <div style="color:#cbd5e1;font-size:10px;margin-top:2px;">\${p.detail}</div>
-    </a>\`
+    `<a class="prize-link" href="${p.url}" target="_blank" rel="noopener noreferrer">
+      <div style="font-weight:700;color:var(--accent);">${p.tag} — ${p.title}</div>
+      <div style="color:#cbd5e1;font-size:10px;margin-top:2px;">${p.detail}</div>
+    </a>`
   ).join("");
 }
 function renderScenarioModalList() {
+  const titleEl = document.getElementById("ask-panel-title");
+  if (titleEl) {
+    titleEl.textContent = `❓ ${state.activeMonth} Scenarios (${state.scenarios.length})`;
+  }
   const list = document.getElementById("scenario-list");
   list.innerHTML = state.scenarios.map((s) =>
-    \`<button class="scenario-item" data-sid="\${s.id}" type="button">
-      <div style="font-weight:700;color:var(--accent);margin-bottom:2px;">\${s.icon} \${s.month} — \${s.scenario}</div>
-      <div>\${s.question}</div>
-    </button>\`
+    `<button class="scenario-item" data-sid="${s.id}" type="button">
+      <div style="font-weight:700;color:var(--accent);margin-bottom:2px;">${s.icon} ${s.month} — ${s.scenario}</div>
+      <div>${s.question}</div>
+    </button>`
   ).join("");
   list.querySelectorAll(".scenario-item").forEach((btn) => {
     btn.addEventListener("click", () => handleCreatePost(btn.dataset.sid));
@@ -1084,25 +1064,25 @@ function renderFeed() {
     const isOpen = state.activeReplyPostId === post.id;
     let actionHtml = "";
     if (isAuthor) {
-      actionHtml = \`<div class="post-meta">Your post • Replies: \${(post.replies || []).length}</div>\`;
+      actionHtml = `<div class="post-meta">Your post • Replies: ${(post.replies || []).length}</div>`;
     } else if (alreadyReplied) {
-      actionHtml = \`<div class="post-meta">Replied • \${(post.replies || []).length} total</div>\`;
+      actionHtml = `<div class="post-meta">Replied • ${(post.replies || []).length} total</div>`;
     } else if (!isOpen) {
-      actionHtml = \`<button class="btn btn-gold reply-open-btn" data-pid="\${post.id}" type="button" style="margin-top:6px;">Open Reply Card</button>\`;
+      actionHtml = `<button class="btn btn-gold reply-open-btn" data-pid="${post.id}" type="button" style="margin-top:6px;">Open Reply Card</button>`;
     } else {
-      actionHtml = \`<div class="reply-picker-card" style="margin-top:6px;">
+      actionHtml = `<div class="reply-picker-card" style="margin-top:6px;">
         <div class="panel-title"><span>Pick Reply Card</span><button class="btn reply-cancel-btn" type="button">Hide</button></div>
-        <div class="reply-grid">\${opts.map((o) =>
-          \`<button class="reply-btn" data-pid="\${post.id}" data-rid="\${o.id}" type="button">\${o.label} (+\${o.points}): \${o.text}</button>\`
+        <div class="reply-grid">${opts.map((o) =>
+          `<button class="reply-btn" data-pid="${post.id}" data-rid="${o.id}" type="button">${o.label} (+${o.points}): ${o.text}</button>`
         ).join("")}</div>
-        \${!hasCredit ? '<div class="post-meta" style="color:var(--accent);">Watch 1 ad to unlock reply points.</div>' : ""}
-      </div>\`;
+        ${!hasCredit ? '<div class="post-meta" style="color:var(--accent);">Watch 1 ad to unlock reply points.</div>' : ""}
+      </div>`;
     }
-    return \`<div class="post-card">
-      <div class="post-meta">\${post.icon || "🎭"} \${post.month || ""} • @\${post.author} • \${post.scenario || post.scenarioId}</div>
-      <div>\${post.text}</div>
-      \${actionHtml}
-    </div>\`;
+    return `<div class="post-card">
+      <div class="post-meta">${post.icon || "🎭"} ${post.month || ""} • @${post.author} • ${post.scenario || post.scenarioId}</div>
+      <div>${post.text}</div>
+      ${actionHtml}
+    </div>`;
   }).join("");
   feed.querySelectorAll(".reply-open-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1150,6 +1130,7 @@ async function loadSession() {
   if (cfgRes.ok) {
     const cfg = await cfgRes.json();
     state.maxDailyAds = cfg.maxDailyAds || 24;
+    if (cfg.activeMonth) state.activeMonth = cfg.activeMonth;
     if (cfg.newsHeadlines) state.newsHeadlines = cfg.newsHeadlines;
     if (cfg.channelUrl) {
       document.getElementById("channel-link").href = cfg.channelUrl;
@@ -1163,6 +1144,7 @@ async function loadSession() {
     state.dailyAdsWatched = ses.dailyAdsWatched || 0;
     state.quota = ses.quota || state.quota;
     state.nextAdAt = ses.nextAdAt || 0;
+    if (ses.activeMonth) state.activeMonth = ses.activeMonth;
     state.scenarios = ses.scenarios || [];
     state.repliesByScenario = ses.repliesByScenario || {};
     state.posts = ses.posts || [];
@@ -1218,17 +1200,31 @@ async function handleCreatePost(scenarioId) {
   renderLeaders();
 }
 function closeTopPanels() {
-  document.getElementById("top-half-stage").classList.remove("panel-open");
+  const stage = document.getElementById("top-half-stage");
+  const hadOpenPanel = stage.classList.contains("panel-open");
+  stage.classList.remove("panel-open");
   ["clanboard-panel", "leaderboard-panel", "ask-panel"].forEach((id) => {
     document.getElementById(id).classList.remove("open");
   });
   ["open-clanboard-btn", "open-leaderboard-btn", "open-ask-btn"].forEach((id) => {
     document.getElementById(id).classList.remove("active-tab");
   });
+  if (hadOpenPanel) {
+    playBlindsThenFadeLoop(true);
+  }
 }
 function openTopPanel(panelId, btnId) {
-  closeTopPanels();
-  document.getElementById("top-half-stage").classList.add("panel-open");
+  if (guideTimer) { clearInterval(guideTimer); guideTimer = null; }
+  if (guideFadeTimer) { clearTimeout(guideFadeTimer); guideFadeTimer = null; }
+  const stage = document.getElementById("top-half-stage");
+  stage.classList.remove("panel-open");
+  ["clanboard-panel", "leaderboard-panel", "ask-panel"].forEach((id) => {
+    document.getElementById(id).classList.remove("open");
+  });
+  ["open-clanboard-btn", "open-leaderboard-btn", "open-ask-btn"].forEach((id) => {
+    document.getElementById(id).classList.remove("active-tab");
+  });
+  stage.classList.add("panel-open");
   document.getElementById(panelId).classList.add("open");
   document.getElementById(btnId).classList.add("active-tab");
 }
@@ -1251,7 +1247,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   tg.ready();
   tg.expand();
   await Promise.all([loadSession(), runSplashTypewriter()]);
-  startGuideLoop();
+  playBlindsThenFadeLoop(true);
   setInterval(syncUI, 1000);
   document.getElementById("app-root").style.display = "flex";
   document.getElementById("splash-screen").classList.add("splash-hidden");

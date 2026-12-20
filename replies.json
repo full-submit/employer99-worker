@@ -1,17 +1,51 @@
-scenario_id,reply_id,label,text,points
-"scn-01","scn-01-r1","R1","Deploy silent snipers across every pier before dawn","40"
-"scn-01","scn-01-r2","R2","Negotiate a temporary truce with dock union bosses","25"
-"scn-01","scn-01-r3","R3","Send rookie runners to count their incoming crates","15"
-"scn-01","scn-01-r4","R4","Ignore the noise and lock the warehouse gates","5"
-"scn-02","scn-02-r1","R1","Audit every account quietly before confronting him alone","40"
-"scn-02","scn-02-r2","R2","Freeze his family accounts and seize his cars","25"
-"scn-02","scn-02-r3","R3","Ask another lieutenant to copy his missing pages","15"
-"scn-02","scn-02-r4","R4","Wait until the monthly payroll meeting to ask","5"
-"scn-03","scn-03-r1","R1","Burn the burner lines and relocate leadership immediately","40"
-"scn-03","scn-03-r2","R2","Feed false rumors about shipments to mislead them","25"
-"scn-03","scn-03-r3","R3","Keep talking normally so suspicion stays low tonight","15"
-"scn-03","scn-03-r4","R4","Shut down the club for a full week","5"
-"scn-04","scn-04-r1","R1","Bribe customs clerks to clear crates before sunset","40"
-"scn-04","scn-04-r2","R2","Reroute trucks through mountain logging trails tonight","25"
-"scn-04","scn-04-r3","R3","Send couriers ahead to pay off local police","15"
-"scn-04","scn-04-r4","R4","Leave the shipment parked until fog clears","5"
+{
+  "note": "Full 96-scenario reply map (384 ranked options, 40/25/15/5 pts) is embedded inside worker_export.txt and served live at GET /replies.json. December sample entries below:",
+  "scn-12-01": [
+    { "id": "scn-12-01-r1", "label": "R1", "text": "Claim top territory backed by our highest score", "points": 40 },
+    { "id": "scn-12-01-r2", "label": "R2", "text": "Propose a balanced split to keep profits flowing", "points": 25 },
+    { "id": "scn-12-01-r3", "label": "R3", "text": "Form a quiet side pact with two smaller clans", "points": 15 },
+    { "id": "scn-12-01-r4", "label": "R4", "text": "Hold our current turf and avoid new risks", "points": 5 }
+  ],
+  "scn-12-02": [
+    { "id": "scn-12-02-r1", "label": "R1", "text": "Scale payouts fairly by loyalty and score", "points": 40 },
+    { "id": "scn-12-02-r2", "label": "R2", "text": "Deliver top envelopes personally with thanks", "points": 25 },
+    { "id": "scn-12-02-r3", "label": "R3", "text": "Pair cash bonuses with extra paid days off", "points": 15 },
+    { "id": "scn-12-02-r4", "label": "R4", "text": "Keep amounts flat to preserve cash reserves", "points": 5 }
+  ],
+  "scn-12-03": [
+    { "id": "scn-12-03-r1", "label": "R1", "text": "Sponsor full gift bags and hot cocoa anonymously", "points": 40 },
+    { "id": "scn-12-03-r2", "label": "R2", "text": "Invite local press to spotlight the front", "points": 25 },
+    { "id": "scn-12-03-r3", "label": "R3", "text": "Have younger recruits help organize boxes", "points": 15 },
+    { "id": "scn-12-03-r4", "label": "R4", "text": "Double the budget from lounge profits", "points": 5 }
+  ],
+  "scn-12-04": [
+    { "id": "scn-12-04-r1", "label": "R1", "text": "Book a suite and private car for the night", "points": 40 },
+    { "id": "scn-12-04-r2", "label": "R2", "text": "Move our summit dinner to tomorrow evening", "points": 25 },
+    { "id": "scn-12-04-r3", "label": "R3", "text": "Arrange a secure video briefing instead", "points": 15 },
+    { "id": "scn-12-04-r4", "label": "R4", "text": "Send courier copies of the final agreement", "points": 5 }
+  ],
+  "scn-12-05": [
+    { "id": "scn-12-05-r1", "label": "R1", "text": "Double floor security and check every coat", "points": 40 },
+    { "id": "scn-12-05-r2", "label": "R2", "text": "Lock the safe before the countdown starts", "points": 25 },
+    { "id": "scn-12-05-r3", "label": "R3", "text": "Stage backup cabs outside the main awning", "points": 15 },
+    { "id": "scn-12-05-r4", "label": "R4", "text": "Raise door prices to keep the crowd elite", "points": 5 }
+  ],
+  "scn-12-06": [
+    { "id": "scn-12-06-r1", "label": "R1", "text": "Verify every monthly total with two auditors", "points": 40 },
+    { "id": "scn-12-06-r2", "label": "R2", "text": "Archive signed books inside the offsite vault", "points": 25 },
+    { "id": "scn-12-06-r3", "label": "R3", "text": "Publish top clan scores on the leaderboard", "points": 15 },
+    { "id": "scn-12-06-r4", "label": "R4", "text": "Reset weekly tries for January launch", "points": 5 }
+  ],
+  "scn-12-07": [
+    { "id": "scn-12-07-r1", "label": "R1", "text": "Log every gift and share evenly with staff", "points": 40 },
+    { "id": "scn-12-07-r2", "label": "R2", "text": "Send crisp thank-you cards to key partners", "points": 25 },
+    { "id": "scn-12-07-r3", "label": "R3", "text": "Keep personal favors strictly off the books", "points": 15 },
+    { "id": "scn-12-07-r4", "label": "R4", "text": "Donate extras to the local food pantry", "points": 5 }
+  ],
+  "scn-12-08": [
+    { "id": "scn-12-08-r1", "label": "R1", "text": "Honor loyalty, discipline, and next year's goals", "points": 40 },
+    { "id": "scn-12-08-r2", "label": "R2", "text": "Keep it short and raise a glass to the crew", "points": 25 },
+    { "id": "scn-12-08-r3", "label": "R3", "text": "Announce January's fresh scenario calendar", "points": 15 },
+    { "id": "scn-12-08-r4", "label": "R4", "text": "Thank the beta members who built the clan", "points": 5 }
+  ]
+}
