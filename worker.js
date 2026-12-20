@@ -213,7 +213,8 @@ const SEED_MEMBERS = [
     weekKey: "",
     points: 1820,
     year: 2026,
-    calendar: { "2026-12": { pts: 260, ads: 12 } }
+    calendar: { "2026-12": { pts: 260, ads: 12 } },
+    usedScenariosByMonth: {}
   }
 ];
 
@@ -251,7 +252,7 @@ function currentDayKey(now = new Date()) {
 
 function getActiveMonthInfo(now = new Date()) {
   const monthIndex = now.getMonth();
-  return { monthIndex, monthName: MONTH_NAMES[monthIndex] };
+  return { monthIndex, monthName: MONTH_NAMES[monthIndex], monthKey: currentMonthKey(now) };
 }
 
 function normalizePath(pathname) {
@@ -408,12 +409,14 @@ function normalizeMember(map, username, maxTries) {
       weekKey: wk,
       points: 0,
       year: yr,
-      calendar: {}
+      calendar: {},
+      usedScenariosByMonth: {}
     });
   }
 
   const m = map.get(username);
   m.calendar = m.calendar || {};
+  m.usedScenariosByMonth = m.usedScenariosByMonth || {};
   if (typeof m.lastAdAt !== "number") m.lastAdAt = 0;
   if (m.dailyAdDate !== today) {
     m.dailyAdDate = today;
@@ -432,6 +435,12 @@ function normalizeMember(map, username, maxTries) {
   if (m.year !== yr) m.year = yr;
   if (m.weeklyTries > maxTries) m.weeklyTries = maxTries;
   return m;
+}
+
+function getUsedScenarioIdsForMonth(member, monthKey) {
+  const map = (member && member.usedScenariosByMonth) || {};
+  const list = map[monthKey];
+  return Array.isArray(list) ? list : [];
 }
 
 function getPostQuota(member) {
@@ -533,6 +542,7 @@ export default {
         cooldownMs,
         activeMonth: activeMonth.monthName,
         activeMonthIndex: activeMonth.monthIndex,
+        activeMonthKey: activeMonth.monthKey,
         stageStatus,
         channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl })),
         newsHeadlines: NEWS_HEADLINES
@@ -560,7 +570,10 @@ export default {
       const posts = await loadAllPosts(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
       const channelUrl = (env && env.CHANNEL_URL) || DEFAULT_CHANNEL_URL;
-      const monthScenarios = SCENARIO_CATALOG.filter((s) => s.monthIndex === activeMonth.monthIndex);
+      const usedScenarioIds = getUsedScenarioIdsForMonth(member, activeMonth.monthKey);
+      const monthScenarios = SCENARIO_CATALOG.filter(
+        (s) => s.monthIndex === activeMonth.monthIndex && !usedScenarioIds.includes(s.id)
+      );
       return Response.json({
         username,
         dailyAdsWatched: member.dailyAdsWatched,
@@ -570,6 +583,8 @@ export default {
         nextAdAt: member.lastAdAt ? member.lastAdAt + cooldownMs : 0,
         activeMonth: activeMonth.monthName,
         activeMonthIndex: activeMonth.monthIndex,
+        activeMonthKey: activeMonth.monthKey,
+        usedScenarioIds,
         posts,
         scenarios: monthScenarios,
         repliesByScenario: REPLIES_BY_SCENARIO,
@@ -601,12 +616,21 @@ export default {
           { status: 400 }
         );
       }
+      const usedScenarioIds = getUsedScenarioIdsForMonth(member, activeMonth.monthKey);
+      if (usedScenarioIds.includes(scenario.id)) {
+        return Response.json(
+          { ok: false, error: `You already used ${scenario.scenario} in ${activeMonth.monthName}. Pick another one until next month.` },
+          { status: 409 }
+        );
+      }
+      member.usedScenariosByMonth[activeMonth.monthKey] = [...usedScenarioIds, scenario.id];
       const posts = await loadAllPosts(env);
       const post = {
         id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         author: username,
         scenarioId: scenario.id,
         month: scenario.month,
+        monthKey: activeMonth.monthKey,
         icon: scenario.icon,
         scenario: scenario.scenario,
         text: scenario.question,
@@ -617,10 +641,16 @@ export default {
       member.dailyPostsCreated += 1;
       await saveAllMembers(env, membersMap);
       await saveAllPosts(env, posts);
+      const updatedUsed = getUsedScenarioIdsForMonth(member, activeMonth.monthKey);
+      const remainingScenarios = SCENARIO_CATALOG.filter(
+        (s) => s.monthIndex === activeMonth.monthIndex && !updatedUsed.includes(s.id)
+      );
       return Response.json({
         ok: true,
         post,
         quota: getPostQuota(member),
+        usedScenarioIds: updatedUsed,
+        scenarios: remainingScenarios,
         posts,
         leaders: buildLeaders(membersMap)
       });
@@ -875,7 +905,7 @@ const HTML_PAGE = `<!DOCTYPE html>
         </div>
         <div id="ask-panel" class="top-stage-overlay">
           <div class="panel-title">
-            <span id="ask-panel-title">❓ Monthly Scenarios (8)</span>
+            <span id="ask-panel-title">❓ Monthly Scenarios</span>
             <button id="close-ask-btn" class="btn" type="button">Close</button>
           </div>
           <div id="scenario-list" class="panel-scroll"></div>
@@ -918,7 +948,7 @@ const INDEX_JS = `const SPLASH_SEQUENCE = [
 const GUIDE_TIPS = [
   "Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.",
   "Tap <strong>🏆 Leaderboard</strong> to check top Capos &amp; #prize reward posts.",
-  "Tap <strong>❓ Ask Scenario</strong> to post one of this month's 8 scenarios."
+  "Tap <strong>❓ Ask Scenario</strong> to post one of this month's unused scenarios."
 ];
 let guideIdx = 0;
 let guideTimer = null;
@@ -928,6 +958,8 @@ const state = {
   dailyAdsWatched: 0,
   maxDailyAds: 24,
   activeMonth: "January",
+  activeMonthKey: "",
+  usedScenarioIds: [],
   quota: { postsEarned: 0, postsUsed: 0, postsRemaining: 0, maxDailyPosts: 4, replyCredits: 0 },
   scenarios: [],
   repliesByScenario: {},
@@ -1037,9 +1069,13 @@ function renderChannelPrizes() {
 function renderScenarioModalList() {
   const titleEl = document.getElementById("ask-panel-title");
   if (titleEl) {
-    titleEl.textContent = `❓ ${state.activeMonth} Scenarios (${state.scenarios.length})`;
+    titleEl.textContent = `❓ ${state.activeMonth} Left (${state.scenarios.length}/8)`;
   }
   const list = document.getElementById("scenario-list");
+  if (!state.scenarios.length) {
+    list.innerHTML = `<div class="post-card">You have used all 8 ${state.activeMonth} scenarios for this month. New ones unlock next month (or next ${state.activeMonth}).</div>`;
+    return;
+  }
   list.innerHTML = state.scenarios.map((s) =>
     `<button class="scenario-item" data-sid="${s.id}" type="button">
       <div style="font-weight:700;color:var(--accent);margin-bottom:2px;">${s.icon} ${s.month} — ${s.scenario}</div>
@@ -1131,6 +1167,7 @@ async function loadSession() {
     const cfg = await cfgRes.json();
     state.maxDailyAds = cfg.maxDailyAds || 24;
     if (cfg.activeMonth) state.activeMonth = cfg.activeMonth;
+    if (cfg.activeMonthKey) state.activeMonthKey = cfg.activeMonthKey;
     if (cfg.newsHeadlines) state.newsHeadlines = cfg.newsHeadlines;
     if (cfg.channelUrl) {
       document.getElementById("channel-link").href = cfg.channelUrl;
@@ -1145,6 +1182,8 @@ async function loadSession() {
     state.quota = ses.quota || state.quota;
     state.nextAdAt = ses.nextAdAt || 0;
     if (ses.activeMonth) state.activeMonth = ses.activeMonth;
+    if (ses.activeMonthKey) state.activeMonthKey = ses.activeMonthKey;
+    state.usedScenarioIds = ses.usedScenarioIds || [];
     state.scenarios = ses.scenarios || [];
     state.repliesByScenario = ses.repliesByScenario || {};
     state.posts = ses.posts || [];
@@ -1192,8 +1231,11 @@ async function handleCreatePost(scenarioId) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { alert(data.error || "Watch 6 ads to unlock 1 post."); return; }
   state.quota = data.quota || state.quota;
+  state.usedScenarioIds = data.usedScenarioIds || state.usedScenarioIds;
+  state.scenarios = data.scenarios || state.scenarios;
   state.posts = data.posts || state.posts;
   state.leaders = data.leaders || state.leaders;
+  renderScenarioModalList();
   closeTopPanels();
   syncUI();
   renderFeed();
