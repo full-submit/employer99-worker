@@ -3,7 +3,11 @@ const WEEKLY_TRIES_MAX = 3;
 const MAX_DAILY_ADS = 24;
 const ADS_PER_POST = 6;
 const MAX_DAILY_POSTS = 4;
-const AD_COOLDOWN_MS = 5 * 60 * 1000;
+const MAX_MONTHLY_POSTS = 8;
+const AD_COOLDOWN_MS = 90 * 1000; // 1.5 minutes cap
+const MAX_AD_COOLDOWN_MS = 90 * 1000;
+const STAT_UPGRADE_COST_PTS = 120;
+const AD_SPEND_PTS_COST = 80;
 const BETA_MEMBER_THRESHOLD = 5;
 const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 
@@ -25,24 +29,24 @@ const CHANNEL_PRIZE_FEED = [
     id: "pz-01",
     tag: "#prize reward + post",
     title: "Weekly Top Capo Drop",
-    detail: "Top-ranked replies & active posts qualify for the weekly #prize reward post inside Whisper Channels.",
+    detail: "Top-ranked replies, cash reserves, & active posts qualify for the weekly #prize reward post inside Whisper Channels.",
     url: DEFAULT_CHANNEL_URL
   },
   {
     id: "pz-02",
     tag: "#prize reward + post",
     title: "Clan Streak Bonus",
-    detail: "Watch ads on the 5-min smart timer to unlock posts & double reply momentum.",
+    detail: "Ads are capped at 1.5m cooldown — upgrade Attack, Defend & Negotiate to protect pts & cash.",
     url: DEFAULT_CHANNEL_URL
   }
 ];
 
 const NEWS_HEADLINES = [
   "NEW POST: #prize reward + post live in @whisperchannels — tap to view!",
-  "CALENDAR DROP: 8 monthly Mafia scenarios unlock each month inside Ask Scenario.",
-  "UPDATE: Watch 6 ads to unlock 1 Mafia Scenario Post (Max 4 posts/day).",
-  "BETA ONBOARDING: Prize Pool stays uncapped until 15 members join!",
-  "CLAN BOARD: Watch 1 ad to unlock reply points on peer questions."
+  "AD CAP: Cooldown capped at 1.5 minutes • Up to 8 scenario posts per month!",
+  "CLAN STATS: Upgrade Attack, Defend & Negotiate to shield cash & pts on Clan Board.",
+  "STANCE ROLL: First user's input rolls Attack or Defense for each new scenario.",
+  "SCORE ECONOMY: Spend pts to watch ads & bank cash straight into your total score."
 ];
 
 const MONTHLY_THEMES = [
@@ -192,6 +196,7 @@ const REPLIES_BY_SCENARIO = Object.fromEntries(
     s.options.map((text, idx) => ({
       id: `${s.id}-r${idx + 1}`,
       label: `R${idx + 1}`,
+      stance: idx === 0 ? "attack" : idx === 1 ? "negotiate" : "defend",
       text,
       points: RANK_POINTS[idx] ?? 5
     }))
@@ -212,6 +217,8 @@ const SEED_MEMBERS = [
     lastAdAt: 0,
     weekKey: "",
     points: 1820,
+    cash: 640,
+    stats: { attack: 2, defend: 2, negotiate: 2 },
     year: 2026,
     calendar: { "2026-12": { pts: 260, ads: 12 } },
     usedScenariosByMonth: {}
@@ -231,11 +238,23 @@ const MEMORY_POSTS = [
     icon: seedScenario.icon,
     scenario: seedScenario.scenario,
     text: seedScenario.question,
+    stance: "defend",
+    seedInput: "seed:don_vance",
     createdAt: Date.now(),
     replies: []
   }
 ];
 const MEMORY_REWARD_EVENTS = new Set();
+
+function hashSeedStance(seedInput) {
+  let h = 2166136261;
+  const str = String(seedInput || "mafia");
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % 2 === 0 ? "attack" : "defend";
+}
 
 function currentWeekKey(now = new Date()) {
   const oneJan = new Date(now.getFullYear(), 0, 1);
@@ -289,9 +308,13 @@ function getMaxDailyAds(env) {
 }
 
 function getCooldownMs(env) {
+  const rawSec = Number(env && env.AD_COOLDOWN_SECONDS);
+  if (Number.isFinite(rawSec) && rawSec >= 0) {
+    return Math.min(MAX_AD_COOLDOWN_MS, rawSec * 1000);
+  }
   const minutes = Number(env && env.AD_COOLDOWN_MINUTES);
   if (Number.isFinite(minutes) && minutes >= 0) {
-    return minutes * 60 * 1000;
+    return Math.min(MAX_AD_COOLDOWN_MS, minutes * 60 * 1000);
   }
   return AD_COOLDOWN_MS;
 }
@@ -408,7 +431,9 @@ function normalizeMember(map, username, maxTries) {
       weeklyTries: maxTries,
       lastAdAt: 0,
       weekKey: wk,
-      points: 0,
+      points: 120,
+      cash: 150,
+      stats: { attack: 1, defend: 1, negotiate: 1 },
       year: yr,
       calendar: {},
       usedScenariosByMonth: {}
@@ -418,6 +443,12 @@ function normalizeMember(map, username, maxTries) {
   const m = map.get(username);
   m.calendar = m.calendar || {};
   m.usedScenariosByMonth = m.usedScenariosByMonth || {};
+  m.stats = m.stats || { attack: 1, defend: 1, negotiate: 1 };
+  if (typeof m.stats.attack !== "number") m.stats.attack = 1;
+  if (typeof m.stats.defend !== "number") m.stats.defend = 1;
+  if (typeof m.stats.negotiate !== "number") m.stats.negotiate = 1;
+  if (typeof m.cash !== "number") m.cash = 0;
+  if (typeof m.points !== "number") m.points = 0;
   if (typeof m.lastAdAt !== "number") m.lastAdAt = 0;
   if (m.dailyAdDate !== today) {
     m.dailyAdDate = today;
@@ -444,15 +475,21 @@ function getUsedScenarioIdsForMonth(member, monthKey) {
   return Array.isArray(list) ? list : [];
 }
 
-function getPostQuota(member) {
+function getPostQuota(member, monthKey = currentMonthKey()) {
+  const usedInMonth = getUsedScenarioIdsForMonth(member, monthKey).length;
+  const monthlyRemaining = Math.max(0, MAX_MONTHLY_POSTS - usedInMonth);
   const earned = Math.min(MAX_DAILY_POSTS, Math.floor((member.dailyAdsWatched || 0) / ADS_PER_POST));
   const used = member.dailyPostsCreated || 0;
+  const dailyRemaining = Math.max(0, earned - used);
   return {
     adsPerPost: ADS_PER_POST,
     maxDailyPosts: MAX_DAILY_POSTS,
+    maxMonthlyPosts: MAX_MONTHLY_POSTS,
+    monthlyPostsUsed: usedInMonth,
+    monthlyPostsRemaining: monthlyRemaining,
     postsEarned: earned,
     postsUsed: used,
-    postsRemaining: Math.max(0, earned - used),
+    postsRemaining: Math.min(dailyRemaining, monthlyRemaining),
     replyCredits: member.replyCredits || 0
   };
 }
@@ -464,6 +501,8 @@ function buildLeaders(map) {
     .map((m) => ({
       username: m.username,
       points: m.points,
+      cash: m.cash || 0,
+      stats: m.stats || { attack: 1, defend: 1, negotiate: 1 },
       adsWatched: m.adsWatched,
       peerRepliesReceived: m.peerRepliesReceived || 0
     }));
@@ -540,6 +579,9 @@ export default {
         maxDailyAds,
         adsPerPost: ADS_PER_POST,
         maxDailyPosts: MAX_DAILY_POSTS,
+        maxMonthlyPosts: MAX_MONTHLY_POSTS,
+        statUpgradeCostPts: STAT_UPGRADE_COST_PTS,
+        adSpendPtsCost: AD_SPEND_PTS_COST,
         cooldownMs,
         activeMonth: activeMonth.monthName,
         activeMonthIndex: activeMonth.monthIndex,
@@ -585,8 +627,12 @@ export default {
         username,
         dailyAdsWatched: member.dailyAdsWatched,
         maxDailyAds,
-        quota: getPostQuota(member),
+        quota: getPostQuota(member, activeMonth.monthKey),
         points: member.points,
+        cash: member.cash || 0,
+        stats: member.stats,
+        statUpgradeCostPts: STAT_UPGRADE_COST_PTS,
+        adSpendPtsCost: AD_SPEND_PTS_COST,
         nextAdAt: member.lastAdAt ? member.lastAdAt + cooldownMs : 0,
         activeMonth: activeMonth.monthName,
         activeMonthIndex: activeMonth.monthIndex,
@@ -602,14 +648,44 @@ export default {
       });
     }
 
+    if (path === "/api/stats/upgrade" && request.method === "POST") {
+      const membersMap = await loadAllMembers(env);
+      const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
+      const member = normalizeMember(membersMap, username, maxTries);
+      const body = await request.json().catch(() => ({}));
+      const stat = String(body.stat || "").toLowerCase();
+      if (!["attack", "defend", "negotiate"].includes(stat)) {
+        return Response.json({ ok: false, error: "Invalid stat" }, { status: 400 });
+      }
+      if (member.points < STAT_UPGRADE_COST_PTS) {
+        return Response.json({ ok: false, error: `Need ${STAT_UPGRADE_COST_PTS} pts to upgrade ${stat}.` }, { status: 400 });
+      }
+      member.points -= STAT_UPGRADE_COST_PTS;
+      member.stats[stat] = (member.stats[stat] || 1) + 1;
+      await saveAllMembers(env, membersMap);
+      return Response.json({
+        ok: true,
+        points: member.points,
+        cash: member.cash,
+        stats: member.stats,
+        leaders: buildLeaders(membersMap)
+      });
+    }
+
     if (path === "/api/questions/create" && request.method === "POST") {
       const membersMap = await loadAllMembers(env);
       const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
       const member = normalizeMember(membersMap, username, maxTries);
-      const quota = getPostQuota(member);
+      const quota = getPostQuota(member, activeMonth.monthKey);
+      if (quota.monthlyPostsRemaining <= 0) {
+        return Response.json(
+          { ok: false, error: `Monthly post limit reached (${MAX_MONTHLY_POSTS}/${MAX_MONTHLY_POSTS} for ${activeMonth.monthName}).` },
+          { status: 403 }
+        );
+      }
       if (quota.postsRemaining <= 0) {
         return Response.json(
-          { ok: false, error: "Watch 6 ads to unlock 1 post (24/24 = 4 posts max).", quota },
+          { ok: false, error: "Watch 6 ads to unlock 1 post (24/24 = 4 posts max/day, 8/month).", quota },
           { status: 403 }
         );
       }
@@ -630,6 +706,8 @@ export default {
           { status: 409 }
         );
       }
+      const firstInput = String(body.firstInput || `${username}:${scenario.id}:${Date.now()}`).trim();
+      const stance = hashSeedStance(firstInput);
       member.usedScenariosByMonth[activeMonth.monthKey] = [...usedScenarioIds, scenario.id];
       const allPosts = await loadAllPosts(env);
       const post = {
@@ -642,6 +720,8 @@ export default {
         icon: scenario.icon,
         scenario: scenario.scenario,
         text: scenario.question,
+        stance,
+        seedInput: firstInput,
         createdAt: Date.now(),
         replies: []
       };
@@ -662,7 +742,8 @@ export default {
       return Response.json({
         ok: true,
         post,
-        quota: getPostQuota(member),
+        stance,
+        quota: getPostQuota(member, activeMonth.monthKey),
         usedScenarioIds: updatedUsed,
         scenarios: remainingScenarios,
         posts: monthPosts,
@@ -698,17 +779,42 @@ export default {
         return Response.json({ ok: false, error: "Invalid reply for scenario" }, { status: 400 });
       }
       responderMember.replyCredits -= 1;
+
+      const authorMember = normalizeMember(membersMap, post.author, maxTries);
+      const defLvl = authorMember.stats?.defend || 1;
+      const atkLvl = responderMember.stats?.attack || 1;
+      const negLvl = responderMember.stats?.negotiate || 1;
+
+      // Match stance bonus if reply aligns with post's rolled attack/defense stance
+      const stanceMatch = chosen.stance === (post.stance || "defend");
+      const rawPoints = chosen.points + (stanceMatch ? 10 : 0) + atkLvl * 2;
+      const rawCashLoss = Math.max(10, Math.round(chosen.points * 1.5));
+      const mitigation = Math.min(0.85, defLvl * 0.14);
+      const shieldedCashLoss = Math.max(0, Math.round(rawCashLoss * (1 - mitigation)));
+      const cashGain = Math.round(chosen.points * 1.2 + negLvl * 12);
+
       post.replies.push({
         from: responder,
         replyId: chosen.id,
+        stance: chosen.stance,
         text: chosen.text,
-        points: chosen.points,
+        points: rawPoints,
+        stanceMatch,
+        shieldedCashLoss,
         createdAt: Date.now()
       });
-      const authorMember = normalizeMember(membersMap, post.author, maxTries);
+
       authorMember.peerRepliesReceived += 1;
-      authorMember.points += chosen.points;
-      responderMember.points += chosen.points;
+      authorMember.points += Math.max(5, Math.round(rawPoints * (0.6 + mitigation * 0.4)));
+      authorMember.cash = Math.max(0, (authorMember.cash || 0) - shieldedCashLoss);
+
+      responderMember.points += rawPoints;
+      responderMember.cash = (responderMember.cash || 0) + cashGain;
+
+      const mk = currentMonthKey();
+      responderMember.calendar[mk] = responderMember.calendar[mk] || { pts: 0, ads: 0 };
+      responderMember.calendar[mk].pts += rawPoints;
+
       await saveAllMembers(env, membersMap);
       await saveAllPosts(env, allPosts);
       const monthPosts = allPosts.filter((p) => {
@@ -721,8 +827,13 @@ export default {
         ok: true,
         post,
         posts: monthPosts,
-        quota: getPostQuota(responderMember),
-        pointsEarned: chosen.points,
+        quota: getPostQuota(responderMember, activeMonth.monthKey),
+        points: responderMember.points,
+        cash: responderMember.cash,
+        pointsEarned: rawPoints,
+        cashEarned: cashGain,
+        stanceMatch,
+        shieldedCashLoss,
         leaders: buildLeaders(membersMap)
       });
     }
@@ -755,7 +866,7 @@ export default {
         userid: telegramId,
         dailyAdsWatched: member.dailyAdsWatched,
         maxDailyAds,
-        quota: getPostQuota(member)
+        quota: getPostQuota(member, activeMonth.monthKey)
       });
     }
 
@@ -763,15 +874,26 @@ export default {
       const membersMap = await loadAllMembers(env);
       const username = parseUsername(request.headers.get("X-Telegram-Init-Data"));
       const member = normalizeMember(membersMap, username, maxTries);
+      const body = await request.json().catch(() => ({}));
+      const payWithPts = Boolean(body.payWithPts);
+
       if (member.dailyAdsWatched >= maxDailyAds) {
         return Response.json({ ok: false, error: "Daily ad cap reached (24/24)" }, { status: 429 });
       }
       const nowMs = Date.now();
       const elapsedMs = member.lastAdAt ? nowMs - member.lastAdAt : cooldownMs;
-      if (cooldownMs > 0 && elapsedMs < cooldownMs) {
-        return Response.json({ ok: false, error: "Ad cooldown active", nextAdAt: member.lastAdAt + cooldownMs }, { status: 429 });
+      if (!payWithPts && cooldownMs > 0 && elapsedMs < cooldownMs) {
+        return Response.json({ ok: false, error: "Ad cooldown active (1.5m max)", nextAdAt: member.lastAdAt + cooldownMs }, { status: 429 });
       }
-      member.lastAdAt = nowMs;
+      if (payWithPts) {
+        if (member.points < AD_SPEND_PTS_COST) {
+          return Response.json({ ok: false, error: `Need ${AD_SPEND_PTS_COST} pts to unlock an ad credit.` }, { status: 400 });
+        }
+        member.points -= AD_SPEND_PTS_COST;
+        member.cash = (member.cash || 0) + 35;
+      } else {
+        member.lastAdAt = nowMs;
+      }
       member.dailyAdsWatched += 1;
       member.adsWatched += 1;
       member.replyCredits += 1;
@@ -783,8 +905,10 @@ export default {
         ok: true,
         dailyAdsWatched: member.dailyAdsWatched,
         maxDailyAds,
-        quota: getPostQuota(member),
-        nextAdAt: member.lastAdAt + cooldownMs,
+        points: member.points,
+        cash: member.cash,
+        quota: getPostQuota(member, activeMonth.monthKey),
+        nextAdAt: payWithPts ? (member.lastAdAt ? member.lastAdAt + cooldownMs : 0) : member.lastAdAt + cooldownMs,
         leaders: buildLeaders(membersMap)
       });
     }
@@ -792,7 +916,7 @@ export default {
     if (path === "/api/members" && request.method === "GET") {
       const membersMap = await loadAllMembers(env);
       const stageStatus = computeStageStatus(membersMap.size, adsgramDebug);
-      return Response.json({ maxDailyAds, adsPerPost: ADS_PER_POST, maxDailyPosts: MAX_DAILY_POSTS, stageStatus, members: Array.from(membersMap.values()) });
+      return Response.json({ maxDailyAds, adsPerPost: ADS_PER_POST, maxDailyPosts: MAX_DAILY_POSTS, maxMonthlyPosts: MAX_MONTHLY_POSTS, stageStatus, members: Array.from(membersMap.values()) });
     }
 
     if (path === "/api/leaderboard" && request.method === "GET") {
@@ -851,20 +975,22 @@ const HTML_PAGE = `<!DOCTYPE html>
     .guide-loop-wrap { position:absolute; left:10px; right:10px; bottom:10px; z-index:5; pointer-events:none; display:flex; justify-content:center; transition:opacity 0.25s ease; }
     .top-half-stage.panel-open .guide-loop-wrap { opacity:0; }
     .guide-pill { max-width:94%; background:rgba(7,11,20,0.84); border:1.5px solid rgba(212,175,55,0.75); border-radius:10px; padding:7px 12px; font-size:11px; line-height:1.35; text-align:center; color:#f8fafc; box-shadow:0 6px 18px rgba(0,0,0,0.55); backdrop-filter:blur(4px); overflow:hidden; clip-path:inset(0 0 100% 0); opacity:0; transform:translateY(6px); transition:clip-path 0.55s cubic-bezier(0.22,1,0.36,1), opacity 0.5s ease, transform 0.5s ease; }
-    .guide-pill.blinds-down { clip-path:inset(0 0 0 0); opacity:1; transform:translateY(0); }
-    .guide-pill.show { clip-path:inset(0 0 0 0); opacity:1; transform:translateY(0); }
+    .guide-pill.blinds-down, .guide-pill.show { clip-path:inset(0 0 0 0); opacity:1; transform:translateY(0); }
     .guide-pill.fade-out { clip-path:inset(0 0 0 0); opacity:0; transform:translateY(-4px); }
     .guide-pill strong { color:var(--accent); }
-    .bottom-half-dock { flex:0 0 auto; max-height:50%; width:100%; padding:10px 12px 12px; display:flex; flex-direction:column; justify-content:center; gap:8px; background:var(--bg); overflow:hidden; }
-    .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:7px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:11px; text-align:center; }
-    .action-grid { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:7px; }
-    .action-grid .btn { padding:11px 10px; font-size:12px; border-radius:10px; }
+    .bottom-half-dock { flex:0 0 auto; max-height:52%; width:100%; padding:8px 12px 10px; display:flex; flex-direction:column; justify-content:center; gap:6px; background:var(--bg); overflow:hidden; }
+    .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:repeat(4,1fr); gap:5px; padding:6px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:10px; text-align:center; }
+    .stats-strip { width:100%; display:grid; grid-template-columns:repeat(3,1fr); gap:5px; }
+    .stat-btn { background:var(--panel); color:var(--text); border:1px solid rgba(212,175,55,0.32); border-radius:8px; padding:5px 6px; font-size:10px; font-weight:700; cursor:pointer; }
+    .action-grid { width:100%; display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+    .action-grid .btn { padding:9px 8px; font-size:11px; border-radius:9px; }
     .action-grid .btn.active-tab { border-color:var(--accent); box-shadow:0 0 0 1px rgba(212,175,55,0.45); }
-    .prize-banner { width:100%; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); border-radius:10px; padding:7px 10px; font-size:11px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .prize-banner { width:100%; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); border-radius:10px; padding:6px 10px; font-size:10px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:8px; }
     .panel-title { position:relative; z-index:2; flex-shrink:0; font-size:12px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; background:rgba(10,16,30,0.88); padding:6px 8px; border-radius:8px; border:1px solid rgba(212,175,55,0.4); }
     .panel-scroll { position:relative; z-index:2; flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; -webkit-overflow-scrolling:touch; }
     .post-card { background:rgba(16,24,39,0.88); border:1px solid rgba(255,255,255,0.22); border-radius:9px; padding:8px; font-size:11px; backdrop-filter:blur(3px); }
     .post-meta { font-size:10px; color:#cbd5e1; margin-bottom:3px; }
+    .stance-tag { display:inline-block; padding:1px 6px; border-radius:999px; font-size:9px; font-weight:800; text-transform:uppercase; background:rgba(212,175,55,0.2); color:var(--accent); margin-left:4px; }
     .reply-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:6px; }
     .reply-btn { text-align:left; background:rgba(30,48,77,0.92); color:var(--text); border:1px solid rgba(255,255,255,0.22); border-radius:6px; padding:6px 7px; font-size:10px; cursor:pointer; }
     .reply-btn:disabled { opacity:0.55; cursor:not-allowed; }
@@ -873,6 +999,7 @@ const HTML_PAGE = `<!DOCTYPE html>
     .scenario-item { background:rgba(16,24,39,0.88); border:1px solid rgba(255,255,255,0.22); border-radius:9px; padding:9px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); backdrop-filter:blur(3px); }
     .scenario-item:hover { border-color:var(--accent); }
     .reply-picker-card { background:rgba(16,24,39,0.92); border:1px solid rgba(212,175,55,0.45); border-radius:10px; padding:9px; display:flex; flex-direction:column; gap:6px; backdrop-filter:blur(4px); }
+    .seed-input { width:100%; background:rgba(10,16,30,0.92); color:var(--text); border:1px solid rgba(212,175,55,0.45); border-radius:8px; padding:7px 9px; font-size:11px; }
   </style>
 </head>
 <body>
@@ -886,7 +1013,7 @@ const HTML_PAGE = `<!DOCTYPE html>
     <a id="news-ticker-link" class="news-ticker-bar" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
       <span class="news-badge">LIVE</span>
       <div class="ticker-window">
-        <span id="news-ticker-text" class="ticker-track">NEW POST: #prize reward + post live in @whisperchannels — tap to view!</span>
+        <span id="news-ticker-text" class="ticker-track">NEW POST: #prize reward + post live in @whisperchannels • 1.5m ad cap • 8 posts/month!</span>
       </div>
     </a>
     <div class="brand-title-bar">
@@ -903,7 +1030,7 @@ const HTML_PAGE = `<!DOCTYPE html>
       <section id="top-half-stage" class="top-half-stage">
         <img class="comic-stage-img" src="/api/question-image" alt="Mafia Comic Scene" draggable="false" />
         <div class="guide-loop-wrap">
-          <div id="guide-pill" class="guide-pill blinds-down">Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.</div>
+          <div id="guide-pill" class="guide-pill blinds-down">1.5m ad cap • Up to 8 posts/month • Tap <strong>🛡️ Clan Board</strong> to defend &amp; reply.</div>
         </div>
         <div id="clanboard-panel" class="top-stage-overlay">
           <div class="panel-title">
@@ -928,20 +1055,28 @@ const HTML_PAGE = `<!DOCTYPE html>
             <span id="ask-panel-title">❓ Monthly Scenarios</span>
             <button id="close-ask-btn" class="btn" type="button">Close</button>
           </div>
+          <input id="seed-input" class="seed-input" type="text" maxlength="60" placeholder="First user's input (rolls Attack or Defense stance)..." />
           <div id="scenario-list" class="panel-scroll"></div>
         </div>
       </section>
       <section class="bottom-half-dock">
         <div class="quota-bar">
+          <span id="pts-stat">Pts: 0</span>
+          <span id="cash-stat">Cash: $0</span>
           <span id="ads-stat">Ads: 0/24</span>
-          <span id="posts-stat">Posts: 0/4</span>
-          <span id="reply-credit-stat">Reply Ads: 0</span>
+          <span id="posts-stat">Month: 0/8</span>
+        </div>
+        <div class="stats-strip">
+          <button id="upg-attack-btn" class="stat-btn" type="button">⚔️ Atk 1 (120p)</button>
+          <button id="upg-defend-btn" class="stat-btn" type="button">🛡️ Def 1 (120p)</button>
+          <button id="upg-negotiate-btn" class="stat-btn" type="button">🤝 Neg 1 (120p)</button>
         </div>
         <div class="action-grid">
           <button id="open-clanboard-btn" class="btn" type="button">🛡️ Clan Board</button>
           <button id="open-leaderboard-btn" class="btn" type="button">🏆 Leaderboard</button>
-          <button id="open-ask-btn" class="btn" type="button">❓ Ask Scenario</button>
-          <button id="watch-ad-btn" class="btn btn-gold" type="button">▶ Watch Ad (5m)</button>
+          <button id="open-ask-btn" class="btn" type="button">❓ Ask (8/mo)</button>
+          <button id="watch-ad-btn" class="btn btn-gold" type="button">▶ Ad (1.5m)</button>
+          <button id="spend-pts-ad-btn" class="btn" type="button" style="grid-column:span 2;">💎 Spend 80 Pts → Ad Credit + $35 Score Cash</button>
         </div>
         <div class="prize-banner">
           <span><strong>#prize reward + post</strong> drops live in channel</span>
@@ -970,9 +1105,9 @@ const SPLASH_SEQUENCE = [
   { lang: "English", text: "Mafia's Online" }
 ];
 const GUIDE_TIPS = [
-  "Tap <strong>🛡️ Clan Board</strong> to reply to peer questions &amp; earn points.",
-  "Tap <strong>🏆 Leaderboard</strong> to check top Capos &amp; #prize reward posts.",
-  "Tap <strong>❓ Ask Scenario</strong> to post one of this month's unused scenarios."
+  "Ads capped at <strong>1.5m</strong> • Up to <strong>8 posts/month</strong> • Tap <strong>🛡️ Clan Board</strong> to defend.",
+  "Upgrade <strong>Atk / Def / Neg</strong> with pts to shield cash &amp; pts on Clan Board.",
+  "Enter your first input in <strong>❓ Ask</strong> to roll <strong>Attack</strong> or <strong>Defense</strong>, or spend 80 pts for an ad."
 ];
 let guideIdx = 0;
 let guideTimer = null;
@@ -981,11 +1116,16 @@ const state = {
   username: "capo_guest",
   dailyAdsWatched: 0,
   maxDailyAds: 24,
+  points: 0,
+  cash: 0,
+  stats: { attack: 1, defend: 1, negotiate: 1 },
+  statUpgradeCostPts: 120,
+  adSpendPtsCost: 80,
   activeMonth: MONTH_NAMES[new Date().getMonth()],
   activeMonthIndex: new Date().getMonth(),
   activeMonthKey: "",
   usedScenarioIds: [],
-  quota: { postsEarned: 0, postsUsed: 0, postsRemaining: 0, maxDailyPosts: 4, replyCredits: 0 },
+  quota: { postsEarned: 0, postsUsed: 0, postsRemaining: 0, maxDailyPosts: 4, maxMonthlyPosts: 8, monthlyPostsUsed: 0, monthlyPostsRemaining: 8, replyCredits: 0 },
   scenarios: [],
   repliesByScenario: {},
   posts: [],
@@ -1004,7 +1144,6 @@ function playBlindsThenFadeLoop(resetIndex = false) {
   if (guideTimer) { clearInterval(guideTimer); guideTimer = null; }
   if (guideFadeTimer) { clearTimeout(guideFadeTimer); guideFadeTimer = null; }
   if (resetIndex) guideIdx = 0;
-
   const showBlinds = () => {
     pill.innerHTML = GUIDE_TIPS[guideIdx];
     pill.classList.remove("show", "fade-out", "blinds-down");
@@ -1015,7 +1154,6 @@ function playBlindsThenFadeLoop(resetIndex = false) {
       pill.classList.add("fade-out");
     }, 2200);
   };
-
   showBlinds();
   guideTimer = setInterval(() => {
     guideIdx = (guideIdx + 1) % GUIDE_TIPS.length;
@@ -1053,13 +1191,19 @@ function renderNewsTicker() {
   if (!ticker) return;
   const items = state.newsHeadlines && state.newsHeadlines.length
     ? state.newsHeadlines
-    : ["NEW POST: #prize reward + post live in @whisperchannels — tap to view!"];
+    : ["NEW POST: #prize reward + post live in @whisperchannels • 1.5m ad cap • 8 posts/month!"];
   ticker.textContent = items.join("   ///   ");
 }
 function syncUI() {
+  document.getElementById("pts-stat").textContent = `Pts: ${state.points}`;
+  document.getElementById("cash-stat").textContent = `Cash: $${state.cash}`;
   document.getElementById("ads-stat").textContent = `Ads: ${state.dailyAdsWatched}/${state.maxDailyAds}`;
-  document.getElementById("posts-stat").textContent = `Posts: ${state.quota.postsUsed}/${state.quota.maxDailyPosts} (${state.quota.postsRemaining})`;
-  document.getElementById("reply-credit-stat").textContent = `Reply Ads: ${state.quota.replyCredits || 0}`;
+  document.getElementById("posts-stat").textContent = `Month: ${state.quota.monthlyPostsUsed || 0}/${state.quota.maxMonthlyPosts || 8}`;
+  const stg = state.stats || { attack: 1, defend: 1, negotiate: 1 };
+  const cost = state.statUpgradeCostPts || 120;
+  document.getElementById("upg-attack-btn").textContent = `⚔️ Atk ${stg.attack} (${cost}p)`;
+  document.getElementById("upg-defend-btn").textContent = `🛡️ Def ${stg.defend} (${cost}p)`;
+  document.getElementById("upg-negotiate-btn").textContent = `🤝 Neg ${stg.negotiate} (${cost}p)`;
   const st = state.stageStatus || {};
   document.getElementById("stage-badge").textContent = st.prizePoolActive ? "Prize Pool Live" : "Beta Onboarding";
   document.getElementById("member-progress").textContent = st.prizePoolActive
@@ -1073,13 +1217,15 @@ function syncUI() {
     const secs = Math.floor((remMs % 60000) / 1000);
     adBtn.textContent = `Next ${mins}:${String(secs).padStart(2, "0")}`;
   } else {
-    adBtn.textContent = "▶ Watch Ad";
+    adBtn.textContent = "▶ Ad (1.5m)";
   }
+  const spendBtn = document.getElementById("spend-pts-ad-btn");
+  spendBtn.disabled = state.dailyAdsWatched >= state.maxDailyAds || state.points < (state.adSpendPtsCost || 80);
 }
 function renderLeaders() {
   const el = document.getElementById("leaders-view");
   el.innerHTML = (state.leaders || []).map((r, i) =>
-    `<div class="leader-row"><span>#${i + 1} @${r.username}</span><strong>${r.points} pts</strong></div>`
+    `<div class="leader-row"><span>#${i + 1} @${r.username} • 🛡️${r.stats?.defend || 1}</span><strong>${r.points} pts • $${r.cash || 0}</strong></div>`
   ).join("");
 }
 function renderChannelPrizes() {
@@ -1098,12 +1244,17 @@ function renderScenarioModalList() {
   const monthScenarios = (state.scenarios || []).filter(
     (s) => s.monthIndex === worldMonthIdx && !(state.usedScenarioIds || []).includes(s.id)
   );
+  const leftMonthPosts = Math.max(0, (state.quota.maxMonthlyPosts || 8) - (state.quota.monthlyPostsUsed || 0));
   if (titleEl) {
-    titleEl.textContent = `❓ ${worldMonthName} Left (${monthScenarios.length}/8)`;
+    titleEl.textContent = `❓ ${worldMonthName} (${leftMonthPosts}/8 left)`;
   }
   const list = document.getElementById("scenario-list");
+  if (leftMonthPosts <= 0) {
+    list.innerHTML = `<div class="post-card">Monthly limit reached (8/8 posts for ${worldMonthName}).</div>`;
+    return;
+  }
   if (!monthScenarios.length) {
-    list.innerHTML = `<div class="post-card">You have used all 8 ${worldMonthName} scenarios for this month. New ones unlock next month (or next ${worldMonthName}).</div>`;
+    list.innerHTML = `<div class="post-card">You have used all 8 ${worldMonthName} scenarios for this month.</div>`;
     return;
   }
   list.innerHTML = monthScenarios.map((s) =>
@@ -1126,7 +1277,7 @@ function renderFeed() {
     return true;
   });
   if (clanTitle) {
-    clanTitle.textContent = `🛡️ ${worldMonthName} Clan Board`;
+    clanTitle.textContent = `🛡️ ${worldMonthName} Clan Board (Def Lv.${state.stats?.defend || 1})`;
   }
   const feed = document.getElementById("feed-view");
   if (!monthPosts.length) {
@@ -1150,13 +1301,13 @@ function renderFeed() {
       actionHtml = `<div class="reply-picker-card" style="margin-top:6px;">
         <div class="panel-title"><span>Pick Reply Card</span><button class="btn reply-cancel-btn" type="button">Hide</button></div>
         <div class="reply-grid">${opts.map((o) =>
-          `<button class="reply-btn" data-pid="${post.id}" data-rid="${o.id}" type="button">${o.label} (+${o.points}): ${o.text}</button>`
+          `<button class="reply-btn" data-pid="${post.id}" data-rid="${o.id}" type="button">${o.label} [${o.stance}] (+${o.points}): ${o.text}</button>`
         ).join("")}</div>
-        ${!hasCredit ? '<div class="post-meta" style="color:var(--accent);">Watch 1 ad to unlock reply points.</div>' : ""}
+        ${!hasCredit ? '<div class="post-meta" style="color:var(--accent);">Watch 1 ad or spend 80 pts to unlock reply points.</div>' : ""}
       </div>`;
     }
     return `<div class="post-card">
-      <div class="post-meta">${post.icon || "🎭"} ${post.month || worldMonthName} • @${post.author} • ${post.scenario || post.scenarioId}</div>
+      <div class="post-meta">${post.icon || "🎭"} @${post.author} • ${post.scenario || post.scenarioId} <span class="stance-tag">${post.stance || "defend"}</span></div>
       <div>${post.text}</div>
       ${actionHtml}
     </div>`;
@@ -1176,7 +1327,7 @@ function renderFeed() {
   feed.querySelectorAll(".reply-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if ((state.quota.replyCredits || 0) <= 0) {
-        alert("Watch 1 ad to unlock reply points!");
+        alert("Watch 1 ad or spend 80 pts to unlock reply points!");
         return;
       }
       const res = await fetch("/api/questions/reply", {
@@ -1193,6 +1344,8 @@ function renderFeed() {
       state.posts = data.posts || state.posts;
       state.leaders = data.leaders || state.leaders;
       state.quota = data.quota || state.quota;
+      state.points = data.points ?? state.points;
+      state.cash = data.cash ?? state.cash;
       renderFeed();
       renderLeaders();
       syncUI();
@@ -1207,6 +1360,8 @@ async function loadSession() {
   if (cfgRes.ok) {
     const cfg = await cfgRes.json();
     state.maxDailyAds = cfg.maxDailyAds || 24;
+    if (cfg.statUpgradeCostPts) state.statUpgradeCostPts = cfg.statUpgradeCostPts;
+    if (cfg.adSpendPtsCost) state.adSpendPtsCost = cfg.adSpendPtsCost;
     if (cfg.activeMonth) state.activeMonth = cfg.activeMonth;
     if (typeof cfg.activeMonthIndex === "number") state.activeMonthIndex = cfg.activeMonthIndex;
     if (cfg.activeMonthKey) state.activeMonthKey = cfg.activeMonthKey;
@@ -1221,6 +1376,9 @@ async function loadSession() {
     const ses = await sesRes.json();
     state.username = ses.username || state.username;
     state.dailyAdsWatched = ses.dailyAdsWatched || 0;
+    state.points = ses.points || 0;
+    state.cash = ses.cash || 0;
+    state.stats = ses.stats || state.stats;
     state.quota = ses.quota || state.quota;
     state.nextAdAt = ses.nextAdAt || 0;
     if (ses.activeMonth) state.activeMonth = ses.activeMonth;
@@ -1242,34 +1400,61 @@ async function loadSession() {
   }
   syncUI();
 }
-async function handleWatchAd() {
-  const btn = document.getElementById("watch-ad-btn");
+async function handleWatchAd(payWithPts = false) {
+  const btn = document.getElementById(payWithPts ? "spend-pts-ad-btn" : "watch-ad-btn");
   btn.disabled = true;
   try {
-    const cfgRes = await fetch("/api/config").catch(() => null);
-    const cfg = cfgRes && cfgRes.ok ? await cfgRes.json() : {};
-    if (cfg.adsgramBlockId && window.Adsgram && typeof window.Adsgram.init === "function") {
-      if (!adsgramController) adsgramController = window.Adsgram.init({ blockId: String(cfg.adsgramBlockId), debug: Boolean(cfg.adsgramDebug) });
-      await adsgramController.show();
+    if (!payWithPts) {
+      const cfgRes = await fetch("/api/config").catch(() => null);
+      const cfg = cfgRes && cfgRes.ok ? await cfgRes.json() : {};
+      if (cfg.adsgramBlockId && window.Adsgram && typeof window.Adsgram.init === "function") {
+        if (!adsgramController) adsgramController = window.Adsgram.init({ blockId: String(cfg.adsgramBlockId), debug: Boolean(cfg.adsgramDebug) });
+        await adsgramController.show();
+      }
     }
-    const res = await fetch("/api/ad/claim", { method: "POST", headers: { "X-Telegram-Init-Data": getInitData() } });
+    const res = await fetch("/api/ad/claim", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() },
+      body: JSON.stringify({ payWithPts })
+    });
     const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      state.dailyAdsWatched = data.dailyAdsWatched ?? state.dailyAdsWatched;
-      state.quota = data.quota || state.quota;
-      state.leaders = data.leaders || state.leaders;
-      if (typeof data.nextAdAt === "number") state.nextAdAt = data.nextAdAt;
-      renderFeed();
-      renderLeaders();
-      syncUI();
+    if (!res.ok) {
+      alert(data.error || "Unable to claim ad credit.");
+      return;
     }
+    state.dailyAdsWatched = data.dailyAdsWatched ?? state.dailyAdsWatched;
+    state.points = data.points ?? state.points;
+    state.cash = data.cash ?? state.cash;
+    state.quota = data.quota || state.quota;
+    state.leaders = data.leaders || state.leaders;
+    if (typeof data.nextAdAt === "number") state.nextAdAt = data.nextAdAt;
+    renderFeed();
+    renderLeaders();
+    syncUI();
   } finally { syncUI(); }
 }
+async function handleUpgradeStat(stat) {
+  const res = await fetch("/api/stats/upgrade", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() },
+    body: JSON.stringify({ stat })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(data.error || "Not enough pts."); return; }
+  state.points = data.points ?? state.points;
+  state.cash = data.cash ?? state.cash;
+  state.stats = data.stats || state.stats;
+  state.leaders = data.leaders || state.leaders;
+  renderFeed();
+  renderLeaders();
+  syncUI();
+}
 async function handleCreatePost(scenarioId) {
+  const firstInput = (document.getElementById("seed-input")?.value || "").trim();
   const res = await fetch("/api/questions/create", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": getInitData() },
-    body: JSON.stringify({ scenarioId })
+    body: JSON.stringify({ scenarioId, firstInput })
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { alert(data.error || "Watch 6 ads to unlock 1 post."); return; }
@@ -1314,7 +1499,11 @@ function openTopPanel(panelId, btnId) {
   document.getElementById(btnId).classList.add("active-tab");
 }
 document.addEventListener("DOMContentLoaded", async () => {
-  document.getElementById("watch-ad-btn").addEventListener("click", handleWatchAd);
+  document.getElementById("watch-ad-btn").addEventListener("click", () => handleWatchAd(false));
+  document.getElementById("spend-pts-ad-btn").addEventListener("click", () => handleWatchAd(true));
+  document.getElementById("upg-attack-btn").addEventListener("click", () => handleUpgradeStat("attack"));
+  document.getElementById("upg-defend-btn").addEventListener("click", () => handleUpgradeStat("defend"));
+  document.getElementById("upg-negotiate-btn").addEventListener("click", () => handleUpgradeStat("negotiate"));
   document.getElementById("open-clanboard-btn").addEventListener("click", () => openTopPanel("clanboard-panel", "open-clanboard-btn"));
   document.getElementById("open-leaderboard-btn").addEventListener("click", () => openTopPanel("leaderboard-panel", "open-leaderboard-btn"));
   document.getElementById("open-ask-btn").addEventListener("click", () => openTopPanel("ask-panel", "open-ask-btn"));
