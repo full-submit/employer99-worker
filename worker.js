@@ -3,7 +3,7 @@ const WEEKLY_TRIES_MAX = 3;
 const MAX_DAILY_ADS = 24;
 const ADS_PER_POST = 6;
 const MAX_DAILY_POSTS = 4;
-const AD_COOLDOWN_MS = 5 * 60 * 1000; // Smart 5-min pacing so users can hit 6 ads (~30m) without 6h dead time
+const AD_COOLDOWN_MS = 5 * 60 * 1000;
 const BETA_MEMBER_THRESHOLD = 5;
 const PRIZE_POOL_MEMBER_THRESHOLD = 15;
 
@@ -30,6 +30,14 @@ const CHANNEL_PRIZE_FEED = [
     detail: "Watch ads on the 5-min smart timer to unlock posts & double reply momentum.",
     url: DEFAULT_CHANNEL_URL
   }
+];
+
+const NEWS_HEADLINES = [
+  "NEW POST: #prize reward + post live in @whisperchannels — tap to view!",
+  "UPDATE: Watch 6 ads to unlock 1 Mafia Scenario Post (Max 4 posts/day).",
+  "BETA ONBOARDING: Prize Pool stays uncapped until 15 members join!",
+  "CLAN BOARD: Watch 1 ad to unlock reply points on peer questions.",
+  "SYNDICATE NEWS: Top-ranked monthly replies boost Leaderboard & Prize Pool!"
 ];
 
 const SCENARIO_CATALOG = [
@@ -541,7 +549,8 @@ export default {
         maxDailyPosts: MAX_DAILY_POSTS,
         cooldownMs,
         stageStatus,
-        channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl }))
+        channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl })),
+        newsHeadlines: NEWS_HEADLINES
       });
     }
 
@@ -578,7 +587,8 @@ export default {
         repliesByScenario: REPLIES_BY_SCENARIO,
         leaders: buildLeaders(membersMap),
         stageStatus,
-        channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl }))
+        channelPrizes: CHANNEL_PRIZE_FEED.map((p) => ({ ...p, url: channelUrl })),
+        newsHeadlines: NEWS_HEADLINES
       });
     }
 
@@ -767,7 +777,7 @@ const HTML_PAGE = `<!DOCTYPE html>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
   <style>
-    :root { --bg:#070b14; --panel:#101827; --card:#162235; --text:#f3f6fb; --muted:#9fb0c9; --accent:#d4af37; --border:rgba(255,255,255,0.12); }
+    :root { --bg:#070b14; --panel:#101827; --card:#162235; --text:#f3f6fb; --muted:#9fb0c9; --accent:#d4af37; --border:rgba(255,255,255,0.12); --led:#22ff88; }
     * { box-sizing:border-box; -webkit-user-select:none; user-select:none; }
     html, body { margin:0; padding:0; width:100%; height:100dvh; overflow:hidden; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
     #splash-screen { position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; background-color:#0b1936; transition:opacity 0.4s ease, visibility 0.4s ease; }
@@ -777,31 +787,45 @@ const HTML_PAGE = `<!DOCTYPE html>
     .loading-track { width:220px; max-width:80vw; height:8px; margin-top:16px; border-radius:999px; background:rgba(255,255,255,0.18); border:1px solid rgba(212,175,55,0.4); overflow:hidden; }
     .loading-fill { width:0%; height:100%; border-radius:999px; background:linear-gradient(90deg, #b88a1c, #f6d365, #d4af37); transition:width 0.15s linear; }
     #app-root { display:none; height:100dvh; flex-direction:column; overflow:hidden; }
-    .top-header { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 10px; background:rgba(16,24,39,0.96); border-bottom:1px solid var(--border); }
+
+    /* Animated Digital News Ticker Header */
+    .news-ticker-bar { flex-shrink:0; display:flex; align-items:center; gap:8px; padding:5px 10px; background:#030812; border-bottom:1px solid rgba(34,255,136,0.4); text-decoration:none; overflow:hidden; }
+    .news-badge { flex-shrink:0; background:#ef4444; color:#fff; font-size:9px; font-weight:800; letter-spacing:0.08em; padding:2px 6px; border-radius:4px; animation:newsPulse 1.4s infinite; }
+    @keyframes newsPulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
+    .ticker-window { flex:1; min-width:0; overflow:hidden; white-space:nowrap; }
+    .ticker-track { display:inline-block; padding-left:100%; font-family:"Courier New", ui-monospace, SFMono-Regular, monospace; font-size:11px; font-weight:700; color:var(--led); letter-spacing:0.04em; text-shadow:0 0 8px rgba(34,255,136,0.65); animation:tickerScroll 26s linear infinite; }
+    @keyframes tickerScroll { 0% { transform:translateX(0); } 100% { transform:translateX(-100%); } }
+
+    /* Mafia's Online Title Bar below News Header */
+    .brand-title-bar { flex-shrink:0; text-align:center; padding:5px 10px 3px; background:rgba(7,11,20,0.96); border-bottom:1px solid rgba(212,175,55,0.22); }
+    .brand-title { margin:0; font-size:18px; font-weight:900; letter-spacing:0.08em; text-transform:uppercase; color:var(--accent); text-shadow:0 2px 10px rgba(212,175,55,0.35); }
+
+    .top-header { flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 10px; background:rgba(16,24,39,0.96); border-bottom:1px solid var(--border); }
     .btn { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 10px; font-size:11px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:4px; }
     .btn:disabled { opacity:0.5; cursor:not-allowed; }
     .btn-gold { background:var(--accent); color:#090d16; border:none; }
-    .dashboard { flex:1; min-height:0; width:100%; max-width:520px; margin:0 auto; padding:10px 12px 12px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; overflow:hidden; }
-    .comic-profile-wrap { flex-shrink:0; width:240px; height:235px; margin:0 auto; border:2.5px solid #111827; border-radius:14px; background:#f5efe1; box-shadow:4px 4px 0 #111827; overflow:hidden; padding:4px; display:flex; align-items:center; justify-content:center; }
+    .dashboard { flex:1; min-height:0; width:100%; max-width:520px; margin:0 auto; padding:8px 12px 10px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; overflow:hidden; }
+    .comic-profile-wrap { flex-shrink:0; width:230px; height:215px; margin:0 auto; border:2.5px solid #111827; border-radius:14px; background:#f5efe1; box-shadow:4px 4px 0 #111827; overflow:hidden; padding:4px; display:flex; align-items:center; justify-content:center; }
     .comic-profile-img { width:100%; height:100%; object-fit:contain; object-position:center; border-radius:10px; display:block; }
-    .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:8px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:11px; text-align:center; }
-    .action-grid { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-    .action-grid .btn { padding:11px 10px; font-size:12px; border-radius:10px; }
-    .prize-banner { width:100%; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); border-radius:10px; padding:8px 10px; font-size:11px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:8px; }
-    .panel-title { font-size:12px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; }
-    .post-card { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:8px; font-size:11px; }
-    .post-meta { font-size:10px; color:var(--muted); margin-bottom:3px; }
+    .quota-bar { width:100%; flex-shrink:0; display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:7px; border-radius:10px; background:var(--panel); border:1px solid var(--border); font-size:11px; text-align:center; }
+    .action-grid { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+    .action-grid .btn { padding:10px 10px; font-size:12px; border-radius:10px; }
+    .prize-banner { width:100%; background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.38); border-radius:10px; padding:7px 10px; font-size:11px; color:#f8fafc; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .panel-title { position:relative; z-index:2; font-size:12px; font-weight:700; color:var(--accent); display:flex; justify-content:space-between; align-items:center; background:rgba(10,16,30,0.78); padding:6px 8px; border-radius:8px; border:1px solid rgba(212,175,55,0.32); }
+    .post-card { background:rgba(16,24,39,0.84); border:1px solid rgba(255,255,255,0.2); border-radius:9px; padding:8px; font-size:11px; backdrop-filter:blur(3px); }
+    .post-meta { font-size:10px; color:#cbd5e1; margin-bottom:3px; }
     .reply-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:6px; }
-    .reply-btn { text-align:left; background:#1e304d; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 7px; font-size:10px; cursor:pointer; }
+    .reply-btn { text-align:left; background:rgba(30,48,77,0.92); color:var(--text); border:1px solid rgba(255,255,255,0.22); border-radius:6px; padding:6px 7px; font-size:10px; cursor:pointer; }
     .reply-btn:disabled { opacity:0.55; cursor:not-allowed; }
-    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:7px 8px; border-radius:8px; background:var(--card); border:1px solid var(--border); font-size:11px; }
-    .prize-link { display:block; padding:8px; border-radius:8px; background:#1b2940; color:#f8fafc; border:1px solid rgba(212,175,55,0.35); font-size:11px; text-decoration:none; }
+    .leader-row { display:flex; justify-content:space-between; align-items:center; padding:7px 8px; border-radius:8px; background:rgba(16,24,39,0.84); border:1px solid rgba(255,255,255,0.2); font-size:11px; backdrop-filter:blur(3px); }
+    .prize-link { display:block; padding:8px; border-radius:8px; background:rgba(20,30,50,0.86); color:#f8fafc; border:1px solid rgba(212,175,55,0.42); font-size:11px; text-decoration:none; backdrop-filter:blur(3px); }
     .modal-backdrop { position:fixed; inset:0; z-index:900; background:rgba(3,7,18,0.82); display:none; align-items:center; justify-content:center; padding:14px; }
     .modal-backdrop.open { display:flex; }
-    .modal-card { width:100%; max-width:460px; max-height:80dvh; display:flex; flex-direction:column; gap:8px; background:var(--panel); border:2px solid var(--accent); border-radius:14px; padding:12px; box-shadow:0 18px 40px rgba(0,0,0,0.65); }
-    .modal-scroll { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; }
-    .scenario-item { background:var(--card); border:1px solid var(--border); border-radius:9px; padding:9px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); }
+    .modal-card { position:relative; width:100%; max-width:460px; height:80dvh; max-height:80dvh; display:flex; flex-direction:column; gap:8px; background-color:#101827; background-image:linear-gradient(rgba(7,11,20,0.58), rgba(7,11,20,0.72)), url("/api/question-image"); background-size:100% 100%; background-position:center center; background-repeat:no-repeat; border:2px solid var(--accent); border-radius:14px; padding:12px; box-shadow:0 18px 40px rgba(0,0,0,0.72); overflow:hidden; }
+    .modal-scroll { position:relative; z-index:2; flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px; }
+    .scenario-item { background:rgba(16,24,39,0.86); border:1px solid rgba(255,255,255,0.2); border-radius:9px; padding:9px; cursor:pointer; font-size:11px; text-align:left; color:var(--text); backdrop-filter:blur(3px); }
     .scenario-item:hover { border-color:var(--accent); }
+    .reply-picker-card { background:rgba(16,24,39,0.9); border:1px solid rgba(212,175,55,0.45); border-radius:10px; padding:9px; display:flex; flex-direction:column; gap:6px; backdrop-filter:blur(4px); }
   </style>
 </head>
 <body>
@@ -812,6 +836,19 @@ const HTML_PAGE = `<!DOCTYPE html>
     <p id="browser-telegram-notice" style="display:none;margin-top:12px;font-size:12px;color:#e2e8f0;"></p>
   </div>
   <div id="app-root">
+    <!-- Animated Digital News Header -->
+    <a id="news-ticker-link" class="news-ticker-bar" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">
+      <span class="news-badge">LIVE</span>
+      <div class="ticker-window">
+        <span id="news-ticker-text" class="ticker-track">NEW POST: #prize reward + post live in @whisperchannels — tap to view!</span>
+      </div>
+    </a>
+
+    <!-- Title below News Header -->
+    <div class="brand-title-bar">
+      <h1 class="brand-title">Mafia's Online</h1>
+    </div>
+
     <header class="top-header">
       <div style="display:flex;gap:6px;align-items:center;">
         <a id="channel-link" class="btn" href="https://t.me/whisperchannels" target="_blank" rel="noopener noreferrer">#prize Channel</a>
@@ -894,8 +931,10 @@ const state = {
   posts: [],
   leaders: [],
   channelPrizes: [],
+  newsHeadlines: [],
   stageStatus: { memberCount: 1, prizePoolThreshold: 15, prizePoolActive: false },
-  nextAdAt: 0
+  nextAdAt: 0,
+  activeReplyPostId: null
 };
 let adsgramController = null;
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
@@ -924,6 +963,14 @@ function isInsideTelegram() {
 }
 function getInitData() {
   return (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || "";
+}
+function renderNewsTicker() {
+  const ticker = document.getElementById("news-ticker-text");
+  if (!ticker) return;
+  const items = state.newsHeadlines && state.newsHeadlines.length
+    ? state.newsHeadlines
+    : ["NEW POST: #prize reward + post live in @whisperchannels — tap to view!"];
+  ticker.textContent = items.join("   ///   ");
 }
 function syncUI() {
   document.getElementById("ads-stat").textContent = \`Ads: \${state.dailyAdsWatched}/\${state.maxDailyAds}\`;
@@ -983,18 +1030,41 @@ function renderFeed() {
     const opts = state.repliesByScenario[post.scenarioId] || [];
     const alreadyReplied = (post.replies || []).some((r) => r.from === state.username);
     const hasCredit = (state.quota.replyCredits || 0) > 0;
-    const replyHtml = isAuthor
-      ? \`<div class="post-meta">Your post • Replies: \${(post.replies || []).length}</div>\`
-      : \`<div class="reply-grid">\${opts.map((o) =>
-          \`<button class="reply-btn" data-pid="\${post.id}" data-rid="\${o.id}" \${alreadyReplied ? "disabled" : ""}>\${o.label} (+\${o.points}): \${o.text}</button>\`
+    const isOpen = state.activeReplyPostId === post.id;
+    let actionHtml = "";
+    if (isAuthor) {
+      actionHtml = \`<div class="post-meta">Your post • Replies: \${(post.replies || []).length}</div>\`;
+    } else if (alreadyReplied) {
+      actionHtml = \`<div class="post-meta">Replied • \${(post.replies || []).length} total</div>\`;
+    } else if (!isOpen) {
+      actionHtml = \`<button class="btn btn-gold reply-open-btn" data-pid="\${post.id}" type="button" style="margin-top:6px;">Open Reply Card</button>\`;
+    } else {
+      actionHtml = \`<div class="reply-picker-card" style="margin-top:6px;">
+        <div class="panel-title"><span>Pick Reply Card</span><button class="btn reply-cancel-btn" type="button">Hide</button></div>
+        <div class="reply-grid">\${opts.map((o) =>
+          \`<button class="reply-btn" data-pid="\${post.id}" data-rid="\${o.id}" type="button">\${o.label} (+\${o.points}): \${o.text}</button>\`
         ).join("")}</div>
-        \${!alreadyReplied && !hasCredit ? '<div class="post-meta" style="color:var(--accent);margin-top:4px;">Tap Watch Ad first to unlock reply points.</div>' : ""}\`;
+        \${!hasCredit ? '<div class="post-meta" style="color:var(--accent);">Watch 1 ad to unlock reply points.</div>' : ""}
+      </div>\`;
+    }
     return \`<div class="post-card">
       <div class="post-meta">\${post.icon || "🎭"} \${post.month || ""} • @\${post.author} • \${post.scenario || post.scenarioId}</div>
       <div>\${post.text}</div>
-      \${replyHtml}
+      \${actionHtml}
     </div>\`;
   }).join("");
+  feed.querySelectorAll(".reply-open-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeReplyPostId = btn.dataset.pid;
+      renderFeed();
+    });
+  });
+  feed.querySelectorAll(".reply-cancel-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeReplyPostId = null;
+      renderFeed();
+    });
+  });
   feed.querySelectorAll(".reply-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if ((state.quota.replyCredits || 0) <= 0) {
@@ -1011,6 +1081,7 @@ function renderFeed() {
         alert(data.error || "Watch 1 ad to unlock reply points!");
         return;
       }
+      state.activeReplyPostId = null;
       state.posts = data.posts || state.posts;
       state.leaders = data.leaders || state.leaders;
       state.quota = data.quota || state.quota;
@@ -1028,9 +1099,11 @@ async function loadSession() {
   if (cfgRes.ok) {
     const cfg = await cfgRes.json();
     state.maxDailyAds = cfg.maxDailyAds || 24;
+    if (cfg.newsHeadlines) state.newsHeadlines = cfg.newsHeadlines;
     if (cfg.channelUrl) {
       document.getElementById("channel-link").href = cfg.channelUrl;
       document.getElementById("prize-cta-link").href = cfg.channelUrl;
+      document.getElementById("news-ticker-link").href = cfg.channelUrl;
     }
   }
   if (sesRes.ok) {
@@ -1045,6 +1118,8 @@ async function loadSession() {
     state.leaders = ses.leaders || [];
     state.channelPrizes = ses.channelPrizes || [];
     state.stageStatus = ses.stageStatus || state.stageStatus;
+    if (ses.newsHeadlines) state.newsHeadlines = ses.newsHeadlines;
+    renderNewsTicker();
     renderScenarioModalList();
     renderFeed();
     renderLeaders();
